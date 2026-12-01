@@ -83,7 +83,17 @@ public final class CdaUtility {
 		
 		return isNullOrEmpty(docType) ? Constants.App.MISSING_DOC_TYPE_PLACEHOLDER : docType;
 	}
-	
+
+	/**
+	 * Ricava il tipo documento da tracciare nel control log a partire dal claim resource_hl7_type del JWT
+	 * (es. "('34105-7^^2.16.840.1.113883.6.1')"), usando la stessa decodifica di VAL/PUB/REPLACE.
+	 * Restituisce il placeholder se il claim è assente o il codice non è censito.
+	 */
+	public static String getDocumentTypeFromResourceHl7Type(final String resourceHl7Type) {
+		DocumentTypeEnum docType = DocumentTypeEnum.getByCode(extractHl7TypeCode(resourceHl7Type));
+		return docType != null ? docType.getDocumentType() : Constants.App.MISSING_DOC_TYPE_PLACEHOLDER;
+	}
+
 	public static DocumentTypeEnum getDocumentTypeEnum(final Document cdaDocument) {
 		final String code = cdaDocument.select("code").get(0).attr("code");
 		return DocumentTypeEnum.getByCode(code);
