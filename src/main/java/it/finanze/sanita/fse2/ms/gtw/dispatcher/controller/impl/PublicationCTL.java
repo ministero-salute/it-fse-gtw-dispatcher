@@ -873,148 +873,38 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 			// Generate a new workflowInstanceId
 			wii = CdaUtility.getWorkflowInstanceId(docT);
 
-			// Found all logs with op_result = OK associated to the idDoc with descending date.
-			List<LogCollectorControlETY> logsIdDoc = logCollectorSRV.findStructuredLogsByIdDoc(idDoc);
-
-			if(!logsIdDoc.isEmpty()){
-				// Found some logs for the given docID
-				// Check validation and extract wii.
-				String validationWii = checkValidationAndReturnWii(logsIdDoc);
-
-				if(isNullOrEmpty(validationWii)){
-					// Doc has not been validated
-					String errMsg = "The input doc has never been validated";
-					throw new NoRecordFoundException(
-						ErrorResponseDTO.builder()
-							.type(RestExecutionResultEnum.RECORD_NOT_FOUND.getType())
-							.title(RestExecutionResultEnum.RECORD_NOT_FOUND.getTitle())
-							.detail(errMsg)
-							.status(404)
-							.instance(ErrorInstanceEnum.RECORD_NOT_FOUND.getInstance())
-							.build()
-					);
-				}
-				
-				// Once retrieved wii -> query for logs with corresponding wii
-				// Instead of perform checks on DB, maybe is better to perform local checking throug data iteration
-				List<LogCollectorControlETY> logsWii = logCollectorSRV.findStructuredLogsByWii(validationWii);
-				// Check if the document has been published on INI and return the date
-				Date publicationDate = checkIniPublication(logsWii);
-
-				if(publicationDate == null){
-					// Doc has not been published
-					String errMsg = "The input doc was never sent to ini";
-					throw new NoRecordFoundException(
-						ErrorResponseDTO.builder()
-							.type(RestExecutionResultEnum.RECORD_NOT_FOUND.getType())
-							.title(RestExecutionResultEnum.RECORD_NOT_FOUND.getTitle())
-							.detail(errMsg)
-							.status(404)
-							.instance(ErrorInstanceEnum.RECORD_NOT_FOUND.getInstance())
-							.build()
-					);
-				}
-				LocalDate publicationLocalDate = publicationDate.toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
-				// Check if the document has been published on EDS
-				boolean edsPublished = false;
-				edsPublished = checkEDSPublication(logsWii);
-				if(!edsPublished){
-					// Doc never published on EDS -> publish on EDS
-					// Build validation object
-					ValidationCreationInputDTO validationInfo = createValidationObject(file, jsonObj.getMode(), wii);
-					// Perform checks
-					PregressoDocumentReferenceDTO docRef = pregressoDocumentChecks(jwtPayloadToken, jsonObj, bytePDF, cda, publicationLocalDate);
-					// Call fhir mapping engine with null transformID and engineID
-					ResourceDTO fhirMappingResult = callFhirMappingEnginePregresso(validationInfo.getValidationData().getTransformID(), validationInfo.getValidationData().getEngineID(), jwtPayloadToken, docRef, validationInfo.getFile(), validationInfo.getCda(), validationInfo.getDocumentSha());
-					validationInfo.setFhirResource(fhirMappingResult);
-					// Send data to EDS
-					sendDataToEDS(validationInfo, jwtPayloadToken, idDoc, startDateOperation, traceInfoDTO, jsonObj);
-					}
-				} else {
-					// No logs found for the given docID -> ITI-18 on INI
-					
-					GetDocumentMetadataDTO docMetadata = iniClient.documentMetadata(new IniReferenceRequestDTO(idDoc, jwtPayloadToken), wii);
-					if (docMetadata == null || !isNullOrEmpty(docMetadata.getErrorMessage())) {
-						// Document not found on INI -> Comunica esito push/pull
-						String errMsg = docMetadata != null ? docMetadata.getErrorMessage() : "Documento non presente su ini";
-						kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, RIFERIMENTI_INI, BLOCKING_ERROR, errMsg, jsonObj, jwtPayloadToken, null);
-						throw new IniException(errMsg, wii);
-					}
-					// If found on INI -> Perform document validation 
-
-					// Perform validation on the cda
-					warning = validate(cda, ActivityEnum.VALIDATION, wii, jwtPayloadToken.getIss());
-					// Status notification and build structured log
-					if (!issuer.equals(issuerSonde)) {
-						kafkaSRV.sendValidationStatus(traceInfoDTO.getTraceID(), wii, EventStatusEnum.SUCCESS, null, jwtPayloadToken);
-						String typeIdExtension = docT.select("typeId").get(0).attr("extension");
-						
-						logger.info(Constants.App.LOG_TYPE_CONTROL, wii, "Validation CDA completed for workflow instance Id " + wii, OperationLogEnum.VAL_CDA2, ResultLogEnum.OK, startDateOperation, CdaUtility.getDocumentType(docT),
-								jwtPayloadToken, typeIdExtension,idDoc);
-					}
-					//Check documents
-					PregressoDocumentReferenceDTO docRef = pregressoDocumentChecks(jwtPayloadToken, jsonObj, bytePDF, cda, LocalDate.now());
-					// Retrieve validation result and call the fhirMappingEngine
-					ValidationCreationInputDTO validationInfo = new ValidationCreationInputDTO();
-					validationInfo.setValidationData(executePublicationPregresso(validationInfo, jwtPayloadToken, docRef, bytePDF, cda, wii));
-					// Send data to EDS
-					sendDataToEDS(validationInfo, jwtPayloadToken, idDoc, startDateOperation, traceInfoDTO, jsonObj);
-			}	
+			// ITI-18 -> Check if the document is found on INI.
+			GetDocumentMetadataDTO docMetadata = iniClient.documentMetadata(new IniReferenceRequestDTO(idDoc, jwtPayloadToken), wii);
+			if (docMetadata == null || !isNullOrEmpty(docMetadata.getErrorMessage())) {
+				// Document not found on INI -> Comunica esito push/pull
+				String errMsg = docMetadata != null ? docMetadata.getErrorMessage() : "Documento non presente su ini";
+				kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, RIFERIMENTI_INI, BLOCKING_ERROR, errMsg, jsonObj, jwtPayloadToken, null);
+				throw new IniException(errMsg, wii);
+			}
+			// If found on INI -> Perform document validation 
+			// Perform validation on the cda
+			warning = validate(cda, ActivityEnum.VALIDATION, wii, jwtPayloadToken.getIss());
+			// Status notification and build structured log
+			if (!issuer.equals(issuerSonde)) {
+				kafkaSRV.sendValidationStatus(traceInfoDTO.getTraceID(), wii, EventStatusEnum.SUCCESS, null, jwtPayloadToken);
+				String typeIdExtension = docT.select("typeId").get(0).attr("extension");
+							
+				logger.info(Constants.App.LOG_TYPE_CONTROL, wii, "Validation CDA completed for workflow instance Id " + wii, OperationLogEnum.VAL_CDA2, ResultLogEnum.OK, startDateOperation, CdaUtility.getDocumentType(docT),
+									jwtPayloadToken, typeIdExtension,idDoc);
+			}
+			//Check documents
+			PregressoDocumentReferenceDTO docRef = pregressoDocumentChecks(jwtPayloadToken, jsonObj, bytePDF, cda, LocalDate.now());
+			// Retrieve validation result and call the fhirMappingEngine
+			ValidationCreationInputDTO validationInfo = new ValidationCreationInputDTO();
+			validationInfo.setValidationData(executePublicationPregresso(validationInfo, jwtPayloadToken, docRef, bytePDF, cda, wii));
+			// Send data to EDS
+			sendDataToEDS(validationInfo, jwtPayloadToken, idDoc, startDateOperation, traceInfoDTO, jsonObj);
 
 		}catch (final Exception exc) {
 			throw exc;
 		}
 		log.info("[EXIT] {}() with arguments {}={}, {}={}, {}={}","pregresso","traceId", traceInfoDTO.getTraceID(),"wif", wii, "idDoc", idDoc);
 		return new ResponseEntity<>(new PublicationResDTO(traceInfoDTO, warning, wii), HttpStatus.ACCEPTED);
-	}
-
-	private ValidationCreationInputDTO createValidationObject(MultipartFile file, InjectionModeEnum mode, String wii){
-		
-		ValidationCreationInputDTO validationInfo = new ValidationCreationInputDTO();
-		ValidationDataDTO validationData = new ValidationDataDTO(null, true, wii, null, null, new Date());
-
-		final byte[] bytePDF = getAndValidateFile(file);
-		final String cda = extractCDA(bytePDF, mode);
-		final String documentSha256 = encodeSHA256(bytePDF);
-
-		validationInfo.setCda(cda);
-		validationInfo.setDocumentSha(documentSha256);
-		validationInfo.setFile(bytePDF);
-		validationInfo.setValidationData(validationData);
-
-		validationData.setWorkflowInstanceId(wii);
-
-		return validationInfo;
-	}
-
-	private String checkValidationAndReturnWii(List<LogCollectorControlETY> logs){
-
-		String wii = "";
-		for(LogCollectorControlETY log : logs){
-			if(log.getResult().equals(ResultLogEnum.OK.getCode()) && log.getOperation().equals(OperationLogEnum.VAL_CDA2.getCode())){
-				wii = log.getWorkflowInstanceId();
-				return wii;
-			}
-		}
-		return wii;
-	}
-
-	private Date checkIniPublication(List<LogCollectorControlETY> logs){
-		for(LogCollectorControlETY log : logs){
-			if(log.getResult().equals(ResultLogEnum.OK.getCode()) && log.getOperation().equals(OperationLogEnum.PUB_CDA2.getCode()) && log.getMicroserviceName().equals("gtw-ini-client") ){
-				return log.getTimestampStart();
-			}
-		}
-		return null;
-	}
-
-	private boolean checkEDSPublication(List<LogCollectorControlETY> logs){
-		for(LogCollectorControlETY log : logs){
-			if(log.getResult().equals("SUCCESS") && log.getOperation().equals(OperationLogEnum.UAR_FINAL_STATUS.getCode())){
-				return true;
-			}
-		}
-		return false;
 	}
 
 	private void sendDataToEDS(ValidationCreationInputDTO validationInfo, JWTPayloadDTO jwtPayloadToken, String idDoc, Date startDateOperation, LogTraceInfoDTO traceInfoDTO, PublicationPregressoReqDTO requestBody){
