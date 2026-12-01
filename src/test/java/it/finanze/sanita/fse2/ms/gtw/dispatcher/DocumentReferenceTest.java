@@ -54,6 +54,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.InjectionModeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.PracticeSettingCodeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.TipoDocAltoLivEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.BusinessException;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ConnectionRefusedException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ValidationException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IConfigSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IFhirSRV;
@@ -89,13 +90,7 @@ class DocumentReferenceTest extends AbstractTest {
 		String cda = new String(cdaFile);
 		PublicationCreationReqDTO reqDTO = buildPublicationReqDTO(workflowInstanceId, false);
 		String documentSha = StringUtility.encodeSHA256(cdaFile);
-
-		TransformResDTO res = successfulMappingResponse(Document.parse("{\"json\" : \"json\"}"));
-		Mockito.doReturn(res).when(restTemplate).postForObject(
-				anyString(), any(HttpEntity.class), eq(TransformResDTO.class));
-
-		ResourceDTO resourceDTO = documentReferenceSRV.createFhirResources(cda, "", reqDTO, documentSha.length(),
-				documentSha, "", "", "", "", "");
+		ResourceDTO resourceDTO = documentReferenceSRV.createFhirResources(cda,"",reqDTO, documentSha.length(), documentSha, "", "","","","","");
 		assertNotNull(resourceDTO.getDocumentEntryJson());
 		assertNotNull(resourceDTO.getSubmissionSetEntryJson());
 		assertNull(resourceDTO.getErrorMessage());
@@ -143,10 +138,11 @@ class DocumentReferenceTest extends AbstractTest {
 		String cda = new String(cdaFile);
 		PublicationCreationReqDTO reqDTO = buildPublicationReqDTO(workflowInstanceId, false);
 		String documentSha = StringUtility.encodeSHA256(cdaFile);
-		ResourceDTO resourceDTO = documentReferenceSRV.createFhirResources(cda, "", reqDTO, documentSha.length(),
-				documentSha, "PersonId", "", "", "", "");
-
-		assertEquals("errorMessage", resourceDTO.getErrorMessage());
+		ResourceDTO resourceDTO = documentReferenceSRV.createFhirResources(cda, "",reqDTO, documentSha.length(), documentSha,
+				"PersonId", "", "","","", "");
+		ResourceDTO expectedOutputDTO = new ResourceDTO();
+		expectedOutputDTO.setErrorMessage("errorMessage");
+		assertEquals(expectedOutputDTO, resourceDTO);
 	}
 
 	@Test
@@ -161,9 +157,8 @@ class DocumentReferenceTest extends AbstractTest {
 		String workflowInstanceId = StringUtility.generateUUID();
 		PublicationCreationReqDTO reqDTO = buildPublicationReqDTO(workflowInstanceId, false);
 		String documentSha = StringUtility.encodeSHA256(cdaFile);
-		assertThrows(BusinessException.class,
-				() -> documentReferenceSRV.createFhirResources(cda, "", reqDTO, documentSha.length(), documentSha,
-						"PersonId", "", "", "", ""));
+		assertThrows(ConnectionRefusedException.class, () -> documentReferenceSRV.createFhirResources(cda,"", reqDTO, documentSha.length(), documentSha,
+				"PersonId", "","","","", ""));
 	}
 
 	@Test
@@ -178,9 +173,8 @@ class DocumentReferenceTest extends AbstractTest {
 		String workflowInstanceId = StringUtility.generateUUID();
 		PublicationCreationReqDTO reqDTO = buildPublicationReqDTO(workflowInstanceId, false);
 		String documentSha = StringUtility.encodeSHA256(cdaFile);
-		assertThrows(BusinessException.class,
-				() -> documentReferenceSRV.createFhirResources(cda, "", reqDTO, documentSha.length(), documentSha,
-						"PersonId", "", "", "", ""));
+		assertThrows(BusinessException.class, () -> documentReferenceSRV.createFhirResources(cda,"", reqDTO, documentSha.length(), documentSha,
+				"PersonId", "", "","","", ""));
 	}
 
 	@Test 
@@ -195,7 +189,7 @@ class DocumentReferenceTest extends AbstractTest {
 		PublicationCreationReqDTO reqDTO = buildPublicationReqDTO(workflowInstanceId, true);
 		assertThrows(ValidationException.class,
 				() -> documentReferenceSRV.createFhirResources(cda, "", reqDTO, documentSha.length(), documentSha,
-						"PersonId", "", "", "", ""));
+						"PersonId", "", "", "", "", ""));
 
 	}
 

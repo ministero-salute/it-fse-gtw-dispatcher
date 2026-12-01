@@ -86,6 +86,10 @@ public class ValidatorClient extends AbstractClient implements IValidatorClient 
 	/**
 	 * Costruisce l'uri dell'API di validazione. La lista delle validazioni aggiuntive
 	 * viene passata come query param solo se valorizzata.
+	 * Quando {@code accreditamento} è {@code true} i parametri {@code validations} e
+	 * {@code includeRemovalReport} vengono omessi: il ms-validator eseguirà solo le
+	 * validazioni CDA (sintattica, semantica Schematron, vocabolari) senza invocare
+	 * il fhir-mapping-engine.
 	 */
 	private String buildValidateUrl(final boolean skipFhirValidations) {
 		UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(msUrlCFG.getValidatorHost() + "/v1/validate");
@@ -105,6 +109,13 @@ public class ValidatorClient extends AbstractClient implements IValidatorClient 
 
 	// Chiamato quando il CB è OPEN
 	public ValidationInfoDTO validateFallback(final String cda, final String workflowInstanceId, final SystemTypeEnum system, final boolean skipFhirValidations, final Throwable t) {
+	    log.error("Circuit breaker OPEN - validator ms non raggiungibile: {}", t.getMessage());
+	    throw new ConnectionRefusedException(msUrlCFG.getValidatorHost(), "Connection refused");
+	}
+
+	// Chiamato quando il CB è OPEN (firma a 4 args con accreditamento)
+	public ValidationInfoDTO validateAccreditamentoFallback(String cda, String workflowInstanceId, SystemTypeEnum system,
+			boolean accreditamento, Throwable t) {
 	    log.error("Circuit breaker OPEN - validator ms non raggiungibile: {}", t.getMessage());
 	    throw new ConnectionRefusedException(msUrlCFG.getValidatorHost(), "Connection refused");
 	}

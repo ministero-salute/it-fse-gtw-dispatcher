@@ -71,7 +71,7 @@ class FhirResourcesIsolationTest {
     @Test
     void mapsClinicalMetadataAndMappingRequestFromCda() throws Exception {
         when(client.callConvertCdaInBundle(any())).thenReturn(new TransformResDTO(null, new Document("resourceType", "Bundle")));
-        var result = service.createFhirResources(CDA, "APR", request(), 123, "sha256", "map", "engine", "080", "institution", "sha1");
+        var result = service.createFhirResources(CDA, "APR", request(), 123, "sha256", "map", "engine", "080", "institution", "sha1", null);
         var entry = json.readTree(result.getDocumentEntryJson());
         assertEquals("RSSMRA22A01A399Z^^^&2.16.840.1.113883.2.9.4.3.2&ISO", entry.path("patientId").asText());
         assertEquals("11502-2", entry.path("typeCode").asText());
@@ -109,7 +109,7 @@ class FhirResourcesIsolationTest {
     @Test
     void removingEdsStillCreatesIniMetadataWithoutMappingCall() {
         when(config.isRemoveEds()).thenReturn(true);
-        var result = service.createFhirResources("<ClinicalDocument/>", "APR", request(), 1, "hash", "", "", "080", "institution", "sha1");
+        var result = service.createFhirResources("<ClinicalDocument/>", "APR", request(), 1, "hash", "", "", "080", "institution", "sha1", null);
         assertNotNull(result.getDocumentEntryJson());
         assertNotNull(result.getSubmissionSetEntryJson());
         assertNull(result.getBundleJson());
@@ -120,7 +120,7 @@ class FhirResourcesIsolationTest {
     void invalidRepositoryIdentifierFailsBeforeExternalMapping() {
         var request = request();
         request.setIdentificativoRep("invalid");
-        assertThrows(ValidationException.class, () -> service.createFhirResources(CDA, "APR", request, 1, "hash", "", "", "080", "institution", "sha1"));
+        assertThrows(ValidationException.class, () -> service.createFhirResources(CDA, "APR", request, 1, "hash", "", "", "080", "institution", "sha1", null));
         verifyNoInteractions(client);
     }
 

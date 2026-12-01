@@ -72,7 +72,7 @@ class ValidationWorkflowIsolationTest {
         request.addParameter("requestBody", "{\"activity\":\"" + activity + "\",\"mode\":\"ATTACHMENT\"}");
         byte[] pdf = FileUtility.getFileFromInternalResources("Files/attachment/LAB_OK.pdf");
         var result = controller.validate(new ValidationCDAReqDTO(), new MockMultipartFile("file", "cda.pdf", "application/pdf", pdf), request);
-        assertEquals(activity == ActivityEnum.VALIDATION ? 201 : 200, result.getStatusCode().value());
+        assertEquals(activity == ActivityEnum.VALIDATION || activity == ActivityEnum.VALIDATION_FOR_ACCREDITAMENTO ? 201 : 200, result.getStatusCode().value());
         assertEquals("issuer", request.getAttribute("JWT_ISSUER"));
         assertTrue(result.getBody().getWorkflowInstanceId().contains("workflowInstanceId"));
         verify(facade, times(activity == ActivityEnum.VALIDATION ? 1 : 0)).create(anyString(), anyString(), eq("map"), eq("engine"));

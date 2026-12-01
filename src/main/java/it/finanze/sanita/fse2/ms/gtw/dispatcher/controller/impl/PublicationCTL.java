@@ -11,7 +11,6 @@
  */
 package it.finanze.sanita.fse2.ms.gtw.dispatcher.controller.impl;
 
-import static it.finanze.sanita.fse2.ms.gtw.dispatcher.config.Constants.App.MISSING_DOC_TYPE_PLACEHOLDER;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.config.Constants.App.MISSING_WORKFLOW_PLACEHOLDER;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum.BLOCKING_ERROR;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum.SUCCESS;
@@ -431,7 +430,7 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 		ResourceDTO fhirResourcesDTO = null;
 		try {
 			fhirResourcesDTO = documentReferenceSRV.createFhirResources(cda,jwtPayloadToken.getSubject_role(), jsonObj, bytePDF.length, documentSha256,transformId, engineId,
-					jwtPayloadToken.getSubject_organization_id(),jwtPayloadToken.getLocality(),sha1);
+					jwtPayloadToken.getSubject_organization_id(),jwtPayloadToken.getLocality(),sha1, jwtPayloadToken.getPerson_id());
 
 			if(!StringUtility.isNullOrEmpty(fhirResourcesDTO.getErrorMessage())){
 					final ErrorResponseDTO error = ErrorResponseDTO.builder()
@@ -490,8 +489,10 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 			// [1] Retrieve from INI (LeafClass ITI-18 → read all metadata)
 			// ==============================
 			GetDocumentMetadataDTO docMetadata = iniClient.documentMetadata(new IniReferenceRequestDTO(idDoc, jwtPayloadToken), workflowInstanceId);
-			if (docMetadata == null || !isNullOrEmpty(docMetadata.getErrorMessage())) {
-				String errMsg = docMetadata != null ? docMetadata.getErrorMessage() : "Risposta null da get-document-metadata";
+			if (docMetadata == null || !isNullOrEmpty(docMetadata.getErrorMessage()) || isNullOrEmpty(docMetadata.getUuid())) {
+				String errMsg = docMetadata == null ? "Risposta null da get-document-metadata"
+						: !isNullOrEmpty(docMetadata.getErrorMessage()) ? docMetadata.getErrorMessage()
+						: "Nessun riferimento UUID trovato";
 				kafkaSRV.sendDeleteStatus(info.getTraceID(), workflowInstanceId, idDoc, errMsg, BLOCKING_ERROR, jwtPayloadToken, RIFERIMENTI_INI);
 				throw new IniException(errMsg, workflowInstanceId);
 			}
@@ -560,12 +561,12 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 				kafkaSRV.sendDeleteStatus(info.getTraceID(), workflowInstanceId, idDoc, "Delete effettuata su ini", SUCCESS, jwtPayloadToken, INI_DELETE);
 			}
 
-			logger.info(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Deletion of CDA completed for document with identifier %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.OK, startOperation, MISSING_DOC_TYPE_PLACEHOLDER, jwtPayloadToken,null,
+			logger.info(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Deletion of CDA completed for document with identifier %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.OK, startOperation, getDocumentTypeFromJwt(jwtPayloadToken), jwtPayloadToken,null,
 					idDoc);
 		} catch(MockEnabledException me) {
 			throw me;
 		} catch(IniException inEx) {
-			logger.error(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Error while delete record from ini %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.KO, startOperation, INI_EXCEPTION.getErrorCategory(), MISSING_DOC_TYPE_PLACEHOLDER, jwtPayloadToken,
+			logger.error(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Error while delete record from ini %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.KO, startOperation, INI_EXCEPTION.getErrorCategory(), getDocumentTypeFromJwt(jwtPayloadToken), jwtPayloadToken,
 					idDoc);
 			throw inEx;
 
@@ -575,7 +576,7 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 				errorInstance = get(((ValidationException) e).getError().getType());
 			}
 
-			logger.error(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Error while deleting CDA of document with identifier %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.KO, startOperation, errorInstance.getErrorCategory(), MISSING_DOC_TYPE_PLACEHOLDER, jwtPayloadToken,
+			logger.error(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Error while deleting CDA of document with identifier %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.KO, startOperation, errorInstance.getErrorCategory(), getDocumentTypeFromJwt(jwtPayloadToken), jwtPayloadToken,
 					idDoc);
 			throw e;
 		}

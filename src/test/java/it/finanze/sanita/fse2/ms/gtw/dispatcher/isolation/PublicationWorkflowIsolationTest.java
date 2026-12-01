@@ -119,7 +119,7 @@ class PublicationWorkflowIsolationTest {
         when(cda.retrieveValidationInfo(anyString(), any())).thenReturn(data);
         var resource = new ResourceDTO();
         resource.setBundleJson("{\"resourceType\":\"Bundle\"}");
-        when(fhir.createFhirResources(anyString(), any(), any(), anyInt(), anyString(), any(), any(), any(), any(), anyString())).thenReturn(resource);
+        when(fhir.createFhirResources(anyString(), any(), any(), anyInt(), anyString(), any(), any(), any(), any(), anyString(), any())).thenReturn(resource);
         // Production handlers terminate invalid requests; preserve that contract in the dependency mock.
         doAnswer(i -> { throw i.getArgument(5, ValidationException.class); }).when(errors)
                 .publicationValidationExceptionHandler(any(), any(), any(), any(), any(), any(), anyBoolean(), any());
@@ -176,7 +176,7 @@ class PublicationWorkflowIsolationTest {
     void mappingDiagnosticBlocksPublicationAfterConsumingValidation() {
         var resource = new ResourceDTO();
         resource.setErrorMessage("mapping rejected");
-        when(fhir.createFhirResources(anyString(), any(), any(), anyInt(), anyString(), any(), any(), any(), any(), anyString())).thenReturn(resource);
+        when(fhir.createFhirResources(anyString(), any(), any(), anyInt(), anyString(), any(), any(), any(), any(), anyString(), any())).thenReturn(resource);
         var error = assertThrows(ValidationException.class, () -> controller.create(metadata, file(), request));
         assertEquals("mapping rejected", error.getError().getDetail());
         verifyNoInteractions(invocation);

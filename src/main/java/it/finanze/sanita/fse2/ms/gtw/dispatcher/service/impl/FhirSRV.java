@@ -55,6 +55,8 @@ public class FhirSRV implements IFhirSRV {
 
     private static final String SOURCE_ID_PREFIX = "2.16.840.1.113883.2.9.2.";
     private static final String PATH_PATIENT_ID = "ClinicalDocument > recordTarget > patientRole> id";
+    // L'id dell'autore può essere espresso con o senza prefisso di namespace (es. <hl7:id>)
+    private static final String PATH_AUTHOR_ID = "ClinicalDocument > author > assignedAuthor > id, ClinicalDocument > author > assignedAuthor > hl7|id";
     private static final String EXTENSION_ATTRIBUTE = "extension";
     private static final String REFERENCE_ID_LIST_SUFFIX = "&ISO^urn:ihe:iti:xds:2013:order";
 
@@ -64,16 +66,17 @@ public class FhirSRV implements IFhirSRV {
 
     @Override
     public ResourceDTO createFhirResources(final String cda, String authorRole, final PublicationCreateReplaceMetadataDTO requestBody,
-            final Integer size, final String hash, String transformId, String engineId, String organizationId, final String authorInstitution, String sha1) {
+            final Integer size, final String hash, String transformId, String engineId, String organizationId, final String authorInstitution, String sha1,
+            final String personId) {
 
-        return createBaseResource(cda, authorRole, requestBody, size, hash, transformId, engineId, organizationId, authorInstitution, sha1, true);
+        return createBaseResource(cda, authorRole, requestBody, size, hash, transformId, engineId, organizationId, authorInstitution, sha1, true, personId);
     }
 
     @Override
     public ResourceDTO createFhirResourcesFromBundle(final String fhirBundleJson, String authorRole, final PublicationCreateReplaceMetadataDTO requestBody,
             final Integer size, final String hash, String organizationId, final String authorInstitution, String sha1) {
 
-        return createBaseResource(fhirBundleJson, authorRole, requestBody, size, hash, "", "", organizationId, authorInstitution, sha1, false);
+        return createBaseResource(fhirBundleJson, authorRole, requestBody, size, hash, "", "", organizationId, authorInstitution, sha1, false, null);
     }
     @Override
     public ResourceDTO convertDocumentToTransaction(String bundleJson) throws IOException {
@@ -98,7 +101,8 @@ public class FhirSRV implements IFhirSRV {
     }
 
     private ResourceDTO createBaseResource(final String inputData, String authorRole, final PublicationCreateReplaceMetadataDTO requestBody,
-            final Integer size, final String hash, String transformId, String engineId, String organizationId, final String authorInstitution, String sha1, boolean isCdaInput) {
+            final Integer size, final String hash, String transformId, String engineId, String organizationId, final String authorInstitution, String sha1, boolean isCdaInput,
+            final String personId) {
 
         final ResourceDTO output = new ResourceDTO();
 
@@ -113,6 +117,10 @@ public class FhirSRV implements IFhirSRV {
 
             if (isCdaInput) {
                 metadata.put(DocumentMetadataKeyEnum.RAW_CDA, inputData);
+                // Il patientId deve coincidere con il person_id del JWT validato, non con il primo <id> del CDA
+                if (!StringUtility.isNullOrEmpty(personId)) {
+                    metadata.put(DocumentMetadataKeyEnum.PATIENT_ID, personId);
+                }
             }
 
             DocumentEntryDTO docEntry = setDocumentEntryFields(requestBody, size, sha1, authorSlot, metadata);
@@ -261,8 +269,8 @@ public class FhirSRV implements IFhirSRV {
             String organizationId, boolean isCda) {
 
         if (isCda) {
-            org.jsoup.nodes.Document docCDA = Jsoup.parse((String) metadata.get(DocumentMetadataKeyEnum.RAW_CDA));
-            return createSubmissionSetEntry(docCDA,
+            return createSubmissionSetEntry(
+                    (String) metadata.get(DocumentMetadataKeyEnum.PATIENT_ID),
                     requestBody.getTipoAttivitaClinica().getCode(),
                     requestBody.getIdentificativoSottomissione(),
                     authorSlotDTO, organizationId);
@@ -303,7 +311,7 @@ public class FhirSRV implements IFhirSRV {
         author.setAuthorRole(authorRole);
         author.setAuthorInstitution(authorInstitution);
 
-        final Element authorElement = docCDA.select("ClinicalDocument > author > assignedAuthor > id").first();
+        final Element authorElement = docCDA.select(PATH_AUTHOR_ID).first();
         if (authorElement != null) {
             String cfAuthor = authorElement.attr(EXTENSION_ATTRIBUTE);
             String rootAuthor = authorElement.attr("root");
@@ -508,7 +516,7 @@ public class FhirSRV implements IFhirSRV {
         return de;
     }
 
-    private SubmissionSetEntryDTO createSubmissionSetEntry(final org.jsoup.nodes.Document docCDA,
+    private SubmissionSetEntryDTO createSubmissionSetEntry(final String patientId,
             final String contentTypeCode,
             final String identificativoSottomissione,
             AuthorSlotDTO authorSlotDTO, String organizationId) {
@@ -517,7 +525,7 @@ public class FhirSRV implements IFhirSRV {
         sse.setAuthor(authorSlotDTO.getAuthor());
         sse.setAuthorInstitution(authorSlotDTO.getAuthorInstitution());
         sse.setAuthorRole(authorSlotDTO.getAuthorRole());
-        sse.setPatientId(buildPatient(docCDA));
+        sse.setPatientId(patientId);
 
         String sourceId = StringUtility.sanitizeSourceId(organizationId);
         sse.setSourceId(SOURCE_ID_PREFIX + sourceId);

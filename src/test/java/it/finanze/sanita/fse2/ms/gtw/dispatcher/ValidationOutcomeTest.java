@@ -89,9 +89,33 @@ class ValidationOutcomeTest {
         assertEquals("warning: actual warning", controller.runValidation());
     }
 
+    /**
+     * Verifica che con activity VALIDATION_FOR_ACCREDITAMENTO il client venga invocato
+     * con accreditamento=true, nessun hash salvato su MongoDB, e nessun warning restituito.
+     */
+    @Test
+    void accreditamentoActivityInvokesClientWithFlagAndSkipsPersistence() throws Exception {
+        ValidationInfoDTO response = new ObjectMapper().readValue("""
+                {"result":"OK","message":["WARNING: schematron warn"],"transformID":"map","engineID":"engine"}
+                """, ValidationInfoDTO.class);
+        when(validatorClient.validate("<ClinicalDocument/>", "workflow", SystemTypeEnum.TS, true)).thenReturn(response);
+
+        String warning = controller.runValidationForAccreditamento();
+
+        // AbstractCTL.validate() ritorna il warning ma ValidationCTL lo azzera prima di rispondere;
+        // qui testiamo solo AbstractCTL: deve ritornare il warning dal risultato del client.
+        assertEquals("WARNING: schematron warn", warning);
+        // Per VALIDATION_FOR_ACCREDITAMENTO l'activity non è VALIDATION, quindi il hash NON viene salvato.
+        verify(cdaFacadeSRV, never()).create(anyString(), anyString(), anyString(), anyString());
+    }
+
     private static class TestController extends AbstractCTL {
         String runValidation() {
             return validate("<ClinicalDocument/>", ActivityEnum.VALIDATION, "workflow", "issuer");
+        }
+
+        String runValidationForAccreditamento() {
+            return validate("<ClinicalDocument/>", ActivityEnum.VALIDATION_FOR_ACCREDITAMENTO, "workflow", "issuer");
         }
     }
 }
