@@ -1,14 +1,13 @@
 package it.finanze.sanita.fse2.ms.gtw.dispatcher.service.impl;
 
 import java.io.IOException;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.Date;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.jsoup.Jsoup;
@@ -58,6 +57,8 @@ public class FhirSRV implements IFhirSRV {
     // L'id dell'autore può essere espresso con o senza prefisso di namespace (es. <hl7:id>)
     private static final String PATH_AUTHOR_ID = "ClinicalDocument > author > assignedAuthor > id, ClinicalDocument > author > assignedAuthor > hl7|id";
     private static final String EXTENSION_ATTRIBUTE = "extension";
+    private static final String URN_OID_PREFIX = "urn:oid:";
+    private static final String CX_PATIENT_SEPARATOR = "^^^&";
     private static final String REFERENCE_ID_LIST_SUFFIX = "&ISO^urn:ihe:iti:xds:2013:order";
 
     @Autowired private FhirMappingClient client;
@@ -304,6 +305,32 @@ public class FhirSRV implements IFhirSRV {
         return "";
     }
 
+    /**
+     * Costruisce il patientId in formato CX (CF^^^&OID&ISO) dal primo identifier del Patient,
+     * così da coincidere con il resource-id dell'asserzione SAML (controllo PFA8 di INI).
+     */
+    private static String buildPatientFromFhir(final String bundleJson) {
+        String cf = FhirUtility.extractValue(bundleJson, "Patient", "identifier[0].value");
+        if (StringUtility.isNullOrEmpty(cf)) {
+            return null;
+        }
+        if (cf.contains(CX_PATIENT_SEPARATOR)) {
+            return cf;
+        }
+        String oid = stripUrnOid(FhirUtility.extractValue(bundleJson, "Patient", "identifier[0].system"));
+        if (StringUtility.isNullOrEmpty(oid)) {
+            oid = Constants.OIDS.OID_MEF;
+        }
+        return cf + CX_PATIENT_SEPARATOR + oid + "&ISO";
+    }
+
+    private static String stripUrnOid(final String system) {
+        if (system != null && system.startsWith(URN_OID_PREFIX)) {
+            return system.substring(URN_OID_PREFIX.length());
+        }
+        return system;
+    }
+
     private static AuthorSlotDTO buildAuthorSlotDTO(final String authorInstitution,
             final String authorRole, final org.jsoup.nodes.Document docCDA) {
 
@@ -333,7 +360,7 @@ public class FhirSRV implements IFhirSRV {
             String rootAuthor = FhirUtility.extractValue(fhirBundleJson, "Practitioner", "identifier[0].system");
 
             if (!StringUtility.isNullOrEmpty(cfAuthor) && !StringUtility.isNullOrEmpty(rootAuthor)) {
-                author.setAuthor(cfAuthor + "^^^^^^^^&" + rootAuthor + "&ISO");
+                author.setAuthor(cfAuthor + "^^^^^^^^&" + stripUrnOid(rootAuthor) + "&ISO");
             }
 
         } catch (Exception ex) {
@@ -397,7 +424,7 @@ public class FhirSRV implements IFhirSRV {
         if (StringUtility.isNullOrEmpty(bundleJson)) return metadata;
 
         try {
-            String patientId = FhirUtility.extractValue(bundleJson, "Patient", "identifier[0].value");
+            String patientId = buildPatientFromFhir(bundleJson);
             if (!StringUtility.isNullOrEmpty(patientId)) metadata.put(DocumentMetadataKeyEnum.PATIENT_ID, patientId);
 
             String confidentialityCode = FhirUtility.extractValue(bundleJson, "Composition", "confidentiality");
@@ -414,16 +441,20 @@ public class FhirSRV implements IFhirSRV {
                 metadata.put(DocumentMetadataKeyEnum.TYPE_DISPLAY, typeDisplay);
             }
 
-//            String formatCode = FhirUtility.extractValue(bundleJson, "DocumentReference", "format[0].code");
-//            if (!StringUtility.isNullOrEmpty(formatCode)) {
-//                metadata.put(DocumentMetadataKeyEnum.FORMAT_CODE, formatCode);
-//                LowLevelDocEnum formatEnum = Arrays.stream(LowLevelDocEnum.values())
-//                        .filter(e -> e.getCode().equals(formatCode))
-//                        .findFirst()
-//                        .orElse(null);
-//                metadata.put(DocumentMetadataKeyEnum.FORMAT_DISPLAY,
-//                        formatEnum != null ? formatEnum.getDescription() : null);
-//            }
+            // FormatCode: nel CDA è il templateId, nel FHIR si ricava dal profilo dichiarato (meta.profile)
+            List<String> profiles = new ArrayList<>(FhirUtility.extractValues(bundleJson, "Bundle", "meta.profile"));
+            profiles.addAll(FhirUtility.extractValues(bundleJson, "Composition", "meta.profile"));
+            LowLevelDocEnum formatEnum = profiles.stream()
+                    .map(LowLevelDocEnum::fromFhirProfile)
+                    .filter(Objects::nonNull)
+                    .findFirst()
+                    .orElse(null);
+            if (formatEnum != null) {
+                metadata.put(DocumentMetadataKeyEnum.FORMAT_CODE, formatEnum.getCode());
+                metadata.put(DocumentMetadataKeyEnum.FORMAT_DISPLAY, formatEnum.getDescription());
+            } else {
+                log.warn("FormatCode non determinabile: nessun profilo FHIR mappato tra {}", profiles);
+            }
 
             String creationTime = FhirUtility.extractValue(bundleJson, "Composition", "date");
             if (!StringUtility.isNullOrEmpty(creationTime)) {
@@ -531,7 +562,7 @@ public class FhirSRV implements IFhirSRV {
         sse.setSourceId(SOURCE_ID_PREFIX + sourceId);
         sse.setUniqueID(identificativoSottomissione);
 
-        sse.setSubmissionTime(new SimpleDateFormat(Constants.Misc.INI_DATE_PATTERN).format(new Date()));
+        sse.setSubmissionTime(DateUtility.getCurrentIniDateUtc());
         sse.setContentTypeCode(contentTypeCode);
         final AttivitaClinicaEnum contentTypeCodeName = Arrays.stream(AttivitaClinicaEnum.values())
                 .filter(e -> e.getCode().equals(contentTypeCode))
@@ -552,7 +583,7 @@ public class FhirSRV implements IFhirSRV {
         String sourceId = StringUtility.sanitizeSourceId(organizationId);
         sse.setSourceId(SOURCE_ID_PREFIX + sourceId);
         sse.setUniqueID(requestBody.getIdentificativoSottomissione());
-        sse.setSubmissionTime(new SimpleDateFormat(Constants.Misc.INI_DATE_PATTERN).format(new Date()));
+        sse.setSubmissionTime(DateUtility.getCurrentIniDateUtc());
         sse.setContentTypeCode(requestBody.getTipoAttivitaClinica().getCode());
         sse.setContentTypeCodeName(requestBody.getTipoAttivitaClinica().getDescription());
         return sse;

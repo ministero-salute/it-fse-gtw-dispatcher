@@ -89,6 +89,16 @@ public class DateUtility {
 
     public static final String INI_DATE_PATTERN = "yyyyMMddHHmmss";
 
+    /**
+     * Data/ora corrente nel formato INI (yyyyMMddHHmmss) espressa in UTC,
+     * coerente con l'IssueInstant dell'asserzione SAML e indipendente dal timezone della JVM.
+     */
+    public static String getCurrentIniDateUtc() {
+        SimpleDateFormat sdf = new SimpleDateFormat(INI_DATE_PATTERN);
+        sdf.setTimeZone(TimeZone.getTimeZone(UTC));
+        return sdf.format(new Date());
+    }
+
     public static String convertDateCda(String data) {
         if (data == null || data.trim().isEmpty()) {
             log.warn("convertDateCda: data nulla o vuota");

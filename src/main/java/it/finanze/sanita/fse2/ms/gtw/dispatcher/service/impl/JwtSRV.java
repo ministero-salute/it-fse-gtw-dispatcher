@@ -296,6 +296,7 @@ public class JwtSRV extends AbstractService implements IJwtSRV {
 		return new ValidationException(error);
 	}
 
+	@Override
 	public void isValidLocality(String input) {
 		String regex = "^[^\\^]*\\^{5}\\&[^&]*\\&ISO\\^{4}[^\\^&]*$";
 		boolean isValid = Pattern.matches(regex, input);

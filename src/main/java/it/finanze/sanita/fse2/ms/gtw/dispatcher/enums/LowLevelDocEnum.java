@@ -11,6 +11,7 @@
  */
 package it.finanze.sanita.fse2.ms.gtw.dispatcher.enums;
 import java.util.Arrays;
+import java.util.Map;
 
 import lombok.Getter;
 
@@ -75,5 +76,32 @@ public enum LowLevelDocEnum {
                 .findFirst()
                 .orElse(null);
     }
+
+	/**
+	 * Mapping tra il profilo FHIR (canonical URL in meta.profile di Bundle/Composition)
+	 * e il formatCode (templateId) previsto dall'Affinity Domain.
+	 * Aggiungere qui i profili delle nuove tipologie documentali FHIR.
+	 */
+	private static final Map<String, LowLevelDocEnum> FHIR_PROFILE_MAP = Map.of(
+			"http://hl7.it/fhir/lab-report/StructureDefinition/bundle-it-lab", REFERTO_LABORATORIO,
+			"http://hl7.it/fhir/lab-report/StructureDefinition/composition-it-lab", REFERTO_LABORATORIO);
+
+	/**
+	 * Restituisce il formatCode associato al profilo FHIR, ignorando l'eventuale versione ("|x.y").
+	 *
+	 * @param profile canonical URL del profilo
+	 * @return l'enum corrispondente o {@code null} se il profilo non è mappato
+	 */
+	public static LowLevelDocEnum fromFhirProfile(String profile) {
+		if (profile == null || profile.isBlank()) {
+			return null;
+		}
+		String canonical = profile.trim();
+		int versionSeparator = canonical.indexOf('|');
+		if (versionSeparator >= 0) {
+			canonical = canonical.substring(0, versionSeparator);
+		}
+		return FHIR_PROFILE_MAP.get(canonical);
+	}
 
 }

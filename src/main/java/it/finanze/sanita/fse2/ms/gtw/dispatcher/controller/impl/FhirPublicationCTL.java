@@ -70,6 +70,9 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IKafkaSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.facade.ICdaFacadeSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.impl.IniEdsInvocationSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.StringUtility;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.validation.ad.strategy.ad264.CorrelationDocumentType264Validator;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.validation.ad.strategy.ad264.enums.DocumentType264Enum;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.validation.ad.strategy.ad264.enums.TipoDocAltoLivAd264Enum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.ValidationUtility;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -371,6 +374,11 @@ public class FhirPublicationCTL extends AbstractCTL implements IFhirPublicationC
 			validation.getFhirResource().setBundleJson(fhirBundle);
 
 			validateJWTFhirDiretto(jwtPayloadToken, fhirBundle);
+
+			// Correlazione tipo documento (typeCode) / tipo documento alto livello (classCode), come nel flusso CDA
+			CorrelationDocumentType264Validator.isValid(
+					DocumentType264Enum.getByCode(StringUtility.extractHl7TypeCode(jwtPayloadToken.getResource_hl7_type())),
+					TipoDocAltoLivAd264Enum.getByCode(jsonObj.getTipoDocumentoLivAlto().getCode()));
 
 		} catch (final ValidationException | NoRecordFoundException ve) {
 			cdaSRV.consumeHash(validationInfo.getHash());

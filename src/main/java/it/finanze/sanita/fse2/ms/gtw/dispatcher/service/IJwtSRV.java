@@ -60,6 +60,15 @@ public interface IJwtSRV {
 	void validatePayloadForUpdateOscuramento(JWTPayloadDTO payload);
 
 	/**
+	 * Validate that the locality is in XON format
+	 * (e.g. NAME^^^^^&amp;OID&amp;ISO^^^^ID).
+	 *
+	 * @param input The locality claim of the JWT token.
+	 * @throws it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ValidationException if the format is not valid
+	 */
+	void isValidLocality(String input);
+
+	/**
 	 * Returns the mapping between issuer and system
 	 *
 	 * @param issuer The issuer of the JWT token

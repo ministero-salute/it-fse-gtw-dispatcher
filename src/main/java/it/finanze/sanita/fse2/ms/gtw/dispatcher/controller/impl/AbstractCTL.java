@@ -444,15 +444,21 @@ public abstract class AbstractCTL {
 				break;
 			case FHIR_VALIDATION:
 				jwtSRV.validatePayloadForValidation(token.getPayload());
+				// La locality deve essere in formato XON, coerente con la successiva pubblicazione FHIR
+				jwtSRV.isValidLocality(token.getPayload().getLocality());
 				break;
             case FHIR_CREATE:
                 //TODO
                 // Da incontro ocn gli sme è emerso che la verifica è la stessa della validazione CDA
                 jwtSRV.validatePayloadForValidation(token.getPayload());
+                // La locality deve essere in formato XON come per la pubblicazione CDA
+                jwtSRV.isValidLocality(token.getPayload().getLocality());
                 break;
             case FHIR_REPLACE:
                 // Da incontro ocn gli sme è emerso che la verifica è la stessa della validazione CDA
                 jwtSRV.validatePayloadForValidation(token.getPayload());
+                // La locality deve essere in formato XON come per la sostituzione CDA
+                jwtSRV.isValidLocality(token.getPayload().getLocality());
                 break;
 			default:
 				throw new IllegalStateException("Unexpected value: " + eventType);
@@ -617,7 +623,7 @@ public abstract class AbstractCTL {
 	        throwInvalidTokenError(ErrorInstanceEnum.PERSON_ID_MISMATCH, message);
 	    }
 
-	    jwtSRV.checkFiscalCode(jwtFiscalCode, "person_id");
+	    jwtSRV.checkFiscalCode(rawPersonId.trim(), "person_id");
 	}
 
 
