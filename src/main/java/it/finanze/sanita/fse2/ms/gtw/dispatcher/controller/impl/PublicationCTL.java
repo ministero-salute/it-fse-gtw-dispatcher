@@ -904,7 +904,7 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 			throw exc;
 		}
 		log.info("[EXIT] {}() with arguments {}={}, {}={}, {}={}","pregresso","traceId", traceInfoDTO.getTraceID(),"wif", wii, "idDoc", idDoc);
-		return new ResponseEntity<>(new PublicationResDTO(traceInfoDTO, warning, wii), HttpStatus.ACCEPTED);
+		return new ResponseEntity<>(new PublicationResDTO(traceInfoDTO, warning, wii), HttpStatus.OK);
 	}
 
 	private void sendDataToEDS(ValidationCreationInputDTO validationInfo, JWTPayloadDTO jwtPayloadToken, String idDoc, Date startDateOperation, LogTraceInfoDTO traceInfoDTO, PublicationPregressoReqDTO requestBody){
