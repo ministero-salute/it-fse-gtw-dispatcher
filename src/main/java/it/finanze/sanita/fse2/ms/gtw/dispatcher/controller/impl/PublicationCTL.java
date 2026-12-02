@@ -11,7 +11,6 @@
  */
 package it.finanze.sanita.fse2.ms.gtw.dispatcher.controller.impl;
 
-import static it.finanze.sanita.fse2.ms.gtw.dispatcher.config.Constants.App.MISSING_DOC_TYPE_PLACEHOLDER;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.config.Constants.App.MISSING_WORKFLOW_PLACEHOLDER;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum.BLOCKING_ERROR;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum.SUCCESS;
@@ -562,12 +561,12 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 				kafkaSRV.sendDeleteStatus(info.getTraceID(), workflowInstanceId, idDoc, "Delete effettuata su ini", SUCCESS, jwtPayloadToken, INI_DELETE);
 			}
 
-			logger.info(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Deletion of CDA completed for document with identifier %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.OK, startOperation, MISSING_DOC_TYPE_PLACEHOLDER, jwtPayloadToken,null,
+			logger.info(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Deletion of CDA completed for document with identifier %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.OK, startOperation, getDocumentTypeFromJwt(jwtPayloadToken), jwtPayloadToken,null,
 					idDoc);
 		} catch(MockEnabledException me) {
 			throw me;
 		} catch(IniException inEx) {
-			logger.error(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Error while delete record from ini %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.KO, startOperation, INI_EXCEPTION.getErrorCategory(), MISSING_DOC_TYPE_PLACEHOLDER, jwtPayloadToken,
+			logger.error(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Error while delete record from ini %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.KO, startOperation, INI_EXCEPTION.getErrorCategory(), getDocumentTypeFromJwt(jwtPayloadToken), jwtPayloadToken,
 					idDoc);
 			throw inEx;
 
@@ -577,7 +576,7 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 				errorInstance = get(((ValidationException) e).getError().getType());
 			}
 
-			logger.error(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Error while deleting CDA of document with identifier %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.KO, startOperation, errorInstance.getErrorCategory(), MISSING_DOC_TYPE_PLACEHOLDER, jwtPayloadToken,
+			logger.error(Constants.App.LOG_TYPE_CONTROL,workflowInstanceId,String.format("Error while deleting CDA of document with identifier %s", idDoc), OperationLogEnum.DELETE_CDA2, ResultLogEnum.KO, startOperation, errorInstance.getErrorCategory(), getDocumentTypeFromJwt(jwtPayloadToken), jwtPayloadToken,
 					idDoc);
 			throw e;
 		}
@@ -651,7 +650,8 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 			idDoc = CdaUtility.extractIdDoc(docT);
 			//Chiamo ms validator per la validazione
 			String issuer = jwtPayloadToken.getIss();
-			warning = validate(validationResult.getCda(), ActivityEnum.VALIDATION, workflowInstanceId,issuer);
+			// Le validazioni FHIR vengono eseguite solo in pubblicazione (se configurate in flows.publication.validations)
+			warning = validateForContextualFlow(validationResult.getCda(), ActivityEnum.VALIDATION, workflowInstanceId, issuer);
 
 			kafkaSRV.sendValidationStatus(traceInfoDTO.getTraceID(), workflowInstanceId, EventStatusEnum.SUCCESS,null, jwtPayloadToken, EventTypeEnum.VALIDATION_FOR_PUBLICATION);
 
@@ -677,12 +677,10 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 		} catch (final ValidationException e) {
 			errorHandlerSRV.publicationValidationExceptionHandler(startDateOperationPublication, validationResult.getValidationData(), jwtPayloadToken, validationResult.getJsonObj(), traceInfoDTO, e, true, getDocumentType(validationResult.getDocument()));
 		}
-
-        // Avoid merging with fhir-mapping warnings to avoid duplications on the response.
-        // This will drop warnings in publication even if validation does not perform additional checks
-        // as per flows.validation.validations property.
+		
 		warning = StringUtility.mergeWarnings(warning,
-				validationResult.getJsonObj().getMode() == null ? Misc.WARN_EXTRACTION_SELECTION : null);
+				validationResult.getJsonObj().getMode() == null ? Misc.WARN_EXTRACTION_SELECTION : null,
+				validationResult.getFhirResource() != null ? validationResult.getFhirResource().getWarning() : null);
 
 		String fhirBundle = null;
 		if (fhirCFG.isEnableBundleInResponse() && validationResult.getFhirResource() != null && issuerSRV.isFhirBundleEnabledForIssuer(jwtPayloadToken.getIss())) {
@@ -723,7 +721,8 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 			String issuer = jwtPayloadToken.getIss();
 
 			//Chiamo ms validator per la validazione
-			warning = validate(validationResult.getCda(), ActivityEnum.VALIDATION, workflowInstanceId, issuer);
+			//Le validazioni FHIR vengono eseguite solo in replace (se configurate in flows.publication.validations)
+			warning = validateForContextualFlow(validationResult.getCda(), ActivityEnum.VALIDATION, workflowInstanceId, issuer);
 
 			kafkaSRV.sendValidationStatus(traceInfoDTO.getTraceID(), workflowInstanceId, EventStatusEnum.SUCCESS,null, jwtPayloadToken, EventTypeEnum.VALIDATION_FOR_REPLACE);
 
@@ -777,11 +776,9 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 			errorHandlerSRV.publicationValidationExceptionHandler(startDateReplacenOperation, validationResult.getValidationData(), jwtPayloadToken, validationResult.getJsonObj(), traceInfoDTO, e, true, getDocumentType(validationResult.getDocument()));
 		}
 
-        // Avoid merging with fhir-mapping warnings to avoid duplications on the response.
-        // This will drop warnings in publication even if validation does not perform additional checks
-        // as per flows.validation.validations property.
 		warning = StringUtility.mergeWarnings(warning,
-				validationResult.getJsonObj().getMode() == null ? Misc.WARN_EXTRACTION_SELECTION : null);
+				validationResult.getJsonObj().getMode() == null ? Misc.WARN_EXTRACTION_SELECTION : null,
+				validationResult.getFhirResource() != null ? validationResult.getFhirResource().getWarning() : null);
 
 		String fhirBundle = null;
 		if (fhirCFG.isEnableBundleInResponse() && validationResult.getFhirResource() != null && issuerSRV.isFhirBundleEnabledForIssuer(jwtPayloadToken.getIss())) {

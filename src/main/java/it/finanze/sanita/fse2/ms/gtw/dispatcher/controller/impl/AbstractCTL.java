@@ -25,7 +25,6 @@ import static it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.CdaUtility.isVali
 
 import java.io.IOException;
 import java.text.SimpleDateFormat;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
@@ -103,6 +102,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.RawValidationEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.RestExecutionResultEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.ResultLogEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.SubjectOrganizationEnum;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.SystemTypeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.UpdateFlowTypeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.BusinessException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ConnectionRefusedException;
@@ -115,6 +115,8 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.logging.LoggerHelper;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IAffinityDomainValidationSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IConfigSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IErrorHandlerSRV;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.AffinityDomainUtility;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.CdaUtility;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IJwtSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IKafkaSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.facade.ICdaFacadeSRV;
@@ -756,10 +758,24 @@ public abstract class AbstractCTL {
 	}
 
 	protected String validate(final String cda, final ActivityEnum activity, final String workflowInstanceId, final String issuer) {
+		return doValidate(cda, activity, workflowInstanceId, issuer, false);
+	}
+
+	/**
+	 * Validazione per i flussi contestuali
+	 */
+	protected String validateForContextualFlow(final String cda, final ActivityEnum activity, final String workflowInstanceId, final String issuer) {
+		return doValidate(cda, activity, workflowInstanceId, issuer, true);
+	}
+
+	/**
+	 * @param skipFhirValidations se true il validator non esegue le validazioni FHIR ed il removal report.
+	 */
+	private String doValidate(final String cda, final ActivityEnum activity, final String workflowInstanceId, final String issuer, final boolean skipFhirValidations) {
 		String errorDetail = "";
 		try {
-			final boolean accreditamento = ActivityEnum.VALIDATION_FOR_ACCREDITAMENTO.equals(activity);
-			final ValidationInfoDTO rawValRes = validatorClient.validate(cda, workflowInstanceId, jwtSRV.getSystemByIssuer(issuer), accreditamento);
+			final SystemTypeEnum system = jwtSRV.getSystemByIssuer(issuer);
+			final ValidationInfoDTO rawValRes = validatorClient.validate(cda, workflowInstanceId, system, ActivityEnum.VALIDATION_FOR_ACCREDITAMENTO.equals(activity) || skipFhirValidations);
 
 			if (ActivityEnum.VALIDATION.equals(activity)
 					&& rawValRes.getResult().isSuccessful()) {
@@ -783,13 +799,13 @@ public abstract class AbstractCTL {
 			if (RawValidationEnum.OK.equals(rawValRes.getResult()) && !CollectionUtils.isEmpty(rawValRes.getMessage())) {
 				errorDetail = rawValRes.getMessage().stream()
 						.filter(message -> message != null && message.matches("(?is)(?:[^\\r\\n]+ - )?WARNING:.*"))
-						.collect(java.util.stream.Collectors.joining(","));
+						.collect(java.util.stream.Collectors.joining(", "));
 			}
 			if (!RawValidationEnum.OK.equals(rawValRes.getResult())) {
 				final RestExecutionResultEnum result = RestExecutionResultEnum.fromRawResult(rawValRes.getResult());
 				errorDetail = result.getTitle();
 				if (!CollectionUtils.isEmpty(rawValRes.getMessage())) {
-					errorDetail = String.join(",", rawValRes.getMessage());
+					errorDetail = String.join(", ", rawValRes.getMessage());
 				}
 				
 				
@@ -988,19 +1004,21 @@ public abstract class AbstractCTL {
 						OperationLogEnum.UPDATE_METADATA_CDA2, ResultLogEnum.OK, startDateOperation, MISSING_DOC_TYPE_PLACEHOLDER, jwtPayloadToken, null, idDoc);
 			}
 
+			logger.info(Constants.App.LOG_TYPE_CONTROL,wif,String.format("Update of CDA metadata completed for document with identifier %s", idDoc), OperationLogEnum.UPDATE_METADATA_CDA2, ResultLogEnum.OK, startDateOperation, getDocumentTypeFromJwt(jwtPayloadToken), jwtPayloadToken,null,
+					idDoc);
 		} catch (MockEnabledException me) {
 			throw me;
         } catch (final ValidationException e) {
-            errorHandlerSRV.updateValidationExceptionHandler(startDateOperation, logTraceDTO, wif, jwtPayloadToken,e,null, idDoc);
+            errorHandlerSRV.updateValidationExceptionHandler(startDateOperation, logTraceDTO, wif, jwtPayloadToken,e,getDocumentTypeFromJwt(jwtPayloadToken), idDoc);
         } catch (final MetadataValidationException e) {
-            errorHandlerSRV.updateValidationExceptionHandler(startDateOperation, logTraceDTO, wif, jwtPayloadToken,e,null, idDoc);
+            errorHandlerSRV.updateValidationExceptionHandler(startDateOperation, logTraceDTO, wif, jwtPayloadToken,e,getDocumentTypeFromJwt(jwtPayloadToken), idDoc);
         } catch (Exception e) {
 			RestExecutionResultEnum errorInstance = RestExecutionResultEnum.GENERIC_ERROR;
 			if (e instanceof ValidationException) {
 				errorInstance = get(((ValidationException) e).getError().getType());
 			}
 
-			logger.error(Constants.App.LOG_TYPE_CONTROL,wif,String.format("Error while updating CDA metadata of document with identifier %s", idDoc), OperationLogEnum.UPDATE_METADATA_CDA2, ResultLogEnum.KO, startDateOperation, errorInstance.getErrorCategory(), MISSING_DOC_TYPE_PLACEHOLDER, jwtPayloadToken, idDoc);
+			logger.error(Constants.App.LOG_TYPE_CONTROL,wif,String.format("Error while updating CDA metadata of document with identifier %s", idDoc), OperationLogEnum.UPDATE_METADATA_CDA2, ResultLogEnum.KO, startDateOperation, errorInstance.getErrorCategory(), getDocumentTypeFromJwt(jwtPayloadToken), jwtPayloadToken, idDoc);
 			throw e;
 		}
 
@@ -1015,15 +1033,17 @@ public abstract class AbstractCTL {
 		}
 	}
 
+	protected static String getDocumentTypeFromJwt(final JWTPayloadDTO jwtPayloadToken) {
+		return jwtPayloadToken == null ? MISSING_DOC_TYPE_PLACEHOLDER
+				: CdaUtility.getDocumentTypeFromResourceHl7Type(jwtPayloadToken.getResource_hl7_type());
+	}
+
 	protected DirectFhirDTO getAndValidateFhirFile(final MultipartFile file, InjectionModeEnum mode) throws IOException {
 
 		try {
-			RestExecutionResultEnum result = RestExecutionResultEnum.EMPTY_FILE_ERROR;
-			if (file != null && file.getBytes().length > 0) {
-				result = null;
-			}
-
-			if (result != null) {
+			byte[] inputBytes = file != null ? file.getBytes() : new byte[0];
+			if (file == null || inputBytes.length == 0) {
+				RestExecutionResultEnum result = RestExecutionResultEnum.EMPTY_FILE_ERROR;
                 String errorInstance = ErrorInstanceEnum.EMPTY_FILE.getInstance();
                 final ErrorResponseDTO error = ErrorResponseDTO.builder()
 						.type(result.getType()).title(result.getTitle())
@@ -1031,7 +1051,6 @@ public abstract class AbstractCTL {
 				throw new ValidationException(error);
 			}
 
-			byte[] inputBytes = file.getBytes();
 			String filename = file.getOriginalFilename();
 
 			DirectFhirDTO directFhirDTO = new DirectFhirDTO();

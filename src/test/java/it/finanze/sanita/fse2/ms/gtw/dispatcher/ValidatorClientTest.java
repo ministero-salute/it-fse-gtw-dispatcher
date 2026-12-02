@@ -29,7 +29,6 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.ValidationInfoDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.LogTraceInfoDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.ValidationResDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.SystemTypeEnum;
-import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ConnectionRefusedException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ValidationException;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -55,7 +54,7 @@ public class ValidatorClientTest {
             eq(ValidationResDTO.class)
         );
         // Perform validation
-        ValidationInfoDTO outcome = client.validate("cda_test", "wif_test", SystemTypeEnum.TS);
+        ValidationInfoDTO outcome = client.validate("cda_test", "wif_test", SystemTypeEnum.TS, false);
         // Assertion
         assertEquals(infoMock.getEngineID(), outcome.getEngineID());
         assertEquals(infoMock.getTransformID(), outcome.getTransformID());
@@ -70,7 +69,7 @@ public class ValidatorClientTest {
             eq(ValidationResDTO.class)
         );
         // Assertion
-        assertThrows(ConnectionRefusedException.class, () -> client.validate("cda_test", "wif_test", SystemTypeEnum.TS));
+        assertThrows(ResourceAccessException.class, () -> client.validate("cda_test", "wif_test", SystemTypeEnum.TS, false));
     }
 
     @Test
@@ -82,7 +81,7 @@ public class ValidatorClientTest {
             eq(ValidationResDTO.class)
         );
         // Assertion
-        assertThrows(ValidationException.class, () -> client.validate("cda_test", "wif_test", SystemTypeEnum.TS));
+        assertThrows(ValidationException.class, () -> client.validate("cda_test", "wif_test", SystemTypeEnum.TS, false));
     }
 
     /**
