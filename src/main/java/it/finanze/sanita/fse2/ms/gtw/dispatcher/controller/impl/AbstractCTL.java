@@ -994,8 +994,6 @@ public abstract class AbstractCTL {
                             requestBody, metadatiToUpdate, callUpdateV2, flowType);
 				}
 				
-				logger.info(Constants.App.LOG_TYPE_CONTROL, wif,String.format("Update of CDA metadata completed for document with identifier %s", idDoc),
-						OperationLogEnum.UPDATE_METADATA_CDA2, ResultLogEnum.OK, startDateOperation, MISSING_DOC_TYPE_PLACEHOLDER, jwtPayloadToken, null, idDoc);
 			}
 
 			logger.info(Constants.App.LOG_TYPE_CONTROL,wif,String.format("Update of CDA metadata completed for document with identifier %s", idDoc), OperationLogEnum.UPDATE_METADATA_CDA2, ResultLogEnum.OK, startDateOperation, getDocumentTypeFromJwt(jwtPayloadToken), jwtPayloadToken,null,
