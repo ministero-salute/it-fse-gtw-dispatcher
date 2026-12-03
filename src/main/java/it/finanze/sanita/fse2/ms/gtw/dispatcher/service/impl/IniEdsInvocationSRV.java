@@ -17,11 +17,15 @@ import java.util.List;
 import org.bson.BsonBinary;
 import org.bson.BsonString;
 import org.bson.Document;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.config.mongo.MongoDatabaseCFG;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.config.mongo.MongoPropertiesCFG;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.DocumentEntryDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.JWTPayloadDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.ResourceDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.BusinessException;
@@ -63,6 +67,22 @@ public class IniEdsInvocationSRV implements IIniEdsInvocationSRV {
 			throw new BusinessException("Error while insert ini invocation item : " , ex);
 		}
 		return output;
+	}
+
+	/**
+	 * Sets in the document entry the EDSpublished slot value to write on INI (on replace, the
+	 * value of the replaced document). Returns the JSON unchanged when the value is missing:
+	 * the new document will then have no EDSpublished slot.
+	 */
+	private static String withEdsPublished(final String documentEntryJson, final String previousEdsPublished) {
+		if (StringUtility.isNullOrEmpty(previousEdsPublished) || StringUtility.isNullOrEmpty(documentEntryJson)) {
+			return documentEntryJson;
+		}
+		// Edit the JSON tree instead of round-tripping through DocumentEntryDTO,
+		// so that no field of the document entry can be lost.
+		JsonObject documentEntry = JsonParser.parseString(documentEntryJson).getAsJsonObject();
+		documentEntry.addProperty(DocumentEntryDTO.FIELD_EDS_PUBLISHED, previousEdsPublished);
+		return documentEntry.toString();
 	}
 
 	private IniEdsInvocationETY buildETY(final String workflowInstanceId, final String bundleJson, final String submissionSetEntryJson,
@@ -113,14 +133,15 @@ public class IniEdsInvocationSRV implements IIniEdsInvocationSRV {
 
 	@Override
 	public Boolean replace(String workflowInstanceId, ResourceDTO fhirResourceDTO, JWTPayloadDTO jwtPayloadToken,
-			final String identificativoDocumento) {
+			final String identificativoDocumento, final String previousEdsPublished) {
 		Boolean output = false;
 		try {
 			IniEdsInvocationETY etyToSave = buildETY(workflowInstanceId, fhirResourceDTO.getBundleJson(), fhirResourceDTO.getSubmissionSetEntryJson(),
-													fhirResourceDTO.getDocumentEntryJson(), StringUtility.toJSON(jwtPayloadToken), identificativoDocumento,
+													withEdsPublished(fhirResourceDTO.getDocumentEntryJson(), previousEdsPublished),
+													StringUtility.toJSON(jwtPayloadToken), identificativoDocumento,
 					jwtPayloadToken.getIss(), jwtPayloadToken.getPerson_id(),
 					jwtPayloadToken.getSubject_organization_id());
-													
+
 			etyToSave = iniInvocationRepo.insert(etyToSave);
 			output = !StringUtility.isNullOrEmpty(etyToSave.getId());
 		} catch(Exception ex) {
