@@ -157,7 +157,7 @@ class PublicationWorkflowIsolationTest {
         when(ini.documentMetadata(any(), any())).thenReturn(documentMetadata());
         var result = controller.replace("1.2.3^old", new PublicationUpdateReqDTO(), file(), request);
         assertEquals(202, result.getStatusCode().value());
-        verify(invocation).replace(eq("workflow"), any(), any(), eq("uuid"));
+        verify(invocation).replace(eq("workflow"), any(), any(), eq("uuid"), any());
         verify(kafka).notifyChannel(eq("1.2.3^old"), contains("REPLACE"), any(), eq(DestinationTypeEnum.INDEXER));
     }
 
@@ -169,7 +169,7 @@ class PublicationWorkflowIsolationTest {
         if (failure.equals("uuid")) data.setUuid("");
         when(ini.documentMetadata(any(), any())).thenReturn(failure.equals("null") ? null : data);
         assertThrows(IniException.class, () -> controller.replace("1.2.3^old", new PublicationUpdateReqDTO(), file(), request));
-        verify(invocation, never()).replace(any(), any(), any(), any());
+        verify(invocation, never()).replace(any(), any(), any(), any(), any());
     }
 
     @Test

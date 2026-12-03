@@ -20,6 +20,9 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 public class DocumentEntryDTO {
 
+	/** JSON name of {@link #edsPublished}, shared with the ini-client. */
+	public static final String FIELD_EDS_PUBLISHED = "edsPublished";
+
 	private String mimeType;
 	private String creationTime;
 	private String hash;
@@ -50,5 +53,15 @@ public class DocumentEntryDTO {
 	private String uniqueId;
 	private List<String> referenceIdList;
 	private String title;
+
+	/**
+	 * Value of the {@code urn:ita:fse:2025:EDSpublished} slot to write on INI for this document;
+	 * the ini-client writes it as is, and writes no slot when it is {@code null}.
+	 *
+	 * <p>Currently set only on replace, with the value of the replaced document read with the
+	 * preliminary ITI-18. On publish it is left {@code null} (and therefore not serialized):
+	 * the ini-client still decides the value per issuer there.
+	 */
+	private String edsPublished;
 	 
 }

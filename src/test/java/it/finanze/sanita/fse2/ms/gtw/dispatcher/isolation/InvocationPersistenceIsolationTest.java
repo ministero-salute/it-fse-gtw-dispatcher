@@ -49,7 +49,7 @@ class InvocationPersistenceIsolationTest {
         when(properties.isEncryptionEnabled()).thenReturn(encrypted);
         if (encrypted) when(encryption.encrypt(any(BsonString.class))).thenReturn(new BsonBinary(new byte[] {1, 2}));
         assertTrue(service.insert("workflow", resource, JwtServiceIsolationTest.payload().build()));
-        assertTrue(service.replace("replacement", resource, JwtServiceIsolationTest.payload().build(), "ini-reference"));
+        assertTrue(service.replace("replacement", resource, JwtServiceIsolationTest.payload().build(), "ini-reference", "FALSE"));
         var saved = ArgumentCaptor.forClass(IniEdsInvocationETY.class);
         verify(repository, times(2)).insert(saved.capture());
         var publication = saved.getAllValues().get(0);
@@ -61,6 +61,14 @@ class InvocationPersistenceIsolationTest {
         assertEquals("Bundle", publication.getData().getString("resourceType"));
         assertNull(publication.getRiferimentoIni());
         assertEquals("ini-reference", replacement.getRiferimentoIni());
+        assertEquals(3, replacement.getMetadata().size());
+        if (!encrypted) {
+            var publicationEntry = publication.getMetadata().get(1).get("documentEntry", Document.class);
+            var replacementEntry = replacement.getMetadata().get(1).get("documentEntry", Document.class);
+            assertEquals("document", replacementEntry.getString("id"));
+            assertEquals("FALSE", replacementEntry.getString("edsPublished"));
+            assertFalse(publicationEntry.containsKey("edsPublished"));
+        }
         assertEquals(3, publication.getMetadata().size());
         Object submission = publication.getMetadata().get(0).get("submissionSetEntry");
         if (encrypted) {
@@ -87,6 +95,6 @@ class InvocationPersistenceIsolationTest {
         assertSame(failure, assertThrows(BusinessException.class,
                 () -> service.insert("workflow", resource, JwtServiceIsolationTest.payload().build())).getCause());
         assertSame(failure, assertThrows(BusinessException.class,
-                () -> service.replace("workflow", resource, JwtServiceIsolationTest.payload().build(), "reference")).getCause());
+                () -> service.replace("workflow", resource, JwtServiceIsolationTest.payload().build(), "reference", null)).getCause());
     }
 }

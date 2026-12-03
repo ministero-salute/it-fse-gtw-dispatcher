@@ -119,7 +119,7 @@ class FhirPublicationWorkflowIsolationTest {
         when(ini.documentMetadata(any(), eq("workflow"))).thenReturn(prior);
         var response = controller.replace("1.2.3^prior", new PublicationUpdateReqDTO(), file(), request);
         assertEquals(200, response.getStatusCode().value());
-        verify(invocation).replace(eq("workflow"), any(), any(), eq("prior-uuid"));
+        verify(invocation).replace(eq("workflow"), any(), any(), eq("prior-uuid"), any());
         verify(kafka).notifyChannel(eq("1.2.3^prior"), contains("REPLACE"), any(), eq(DestinationTypeEnum.INDEXER));
         verify(kafka).sendReplaceStatus(anyString(), eq("workflow"), eq(EventStatusEnum.SUCCESS), isNull(), any(), any(), eq("https://callback.test"));
     }
@@ -131,7 +131,7 @@ class FhirPublicationWorkflowIsolationTest {
         if (failure.equals("error")) prior.setErrorMessage("lookup failed");
         when(ini.documentMetadata(any(), any())).thenReturn(failure.equals("missing") ? null : prior);
         assertThrows(IniException.class, () -> controller.replace("1.2.3^prior", new PublicationUpdateReqDTO(), file(), request));
-        verify(invocation, never()).replace(any(), any(), any(), any());
+        verify(invocation, never()).replace(any(), any(), any(), any(), any());
     }
 
     @Test void mappingDiagnosticIsTranslatedAndDoesNotPersistInvocation() {
