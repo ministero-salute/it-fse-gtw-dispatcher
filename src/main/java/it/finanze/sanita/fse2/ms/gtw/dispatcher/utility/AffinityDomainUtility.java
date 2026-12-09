@@ -24,6 +24,7 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 
 /**
  * Utility class for Affinity Domain validation operations.
@@ -33,6 +34,37 @@ import java.time.format.DateTimeFormatter;
 public class AffinityDomainUtility {
 
     private static final DateTimeFormatter CREATION_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMdd");
+
+    /**
+     * Parses an HL7 DTM creationTime (e.g. "20220210173023") into a LocalDate.
+     * Only the date part (first 8 characters, YYYYMMDD) is considered.
+     *
+     * @param creationTime The raw creationTime value
+     * @return LocalDate representing the document creation date
+     * @throws IllegalArgumentException if the value is null, empty or not a valid date
+     */
+    public LocalDate parseCreationTime(String creationTime) {
+        String creationTimeStr = creationTime == null ? "" : creationTime.trim();
+
+        if (creationTimeStr.isEmpty()) {
+            throw new IllegalArgumentException("creationTime value is empty");
+        }
+
+        // Extract date part (first 8 characters: YYYYMMDD)
+        if (creationTimeStr.length() < 8) {
+            throw new IllegalArgumentException(
+                "creationTime format invalid: " + creationTimeStr + " (expected at least YYYYMMDD)"
+            );
+        }
+
+        try {
+            LocalDate creationDate = LocalDate.parse(creationTimeStr.substring(0, 8), CREATION_TIME_FORMATTER);
+            log.debug("Extracted creationTime: {} -> {}", creationTimeStr, creationDate);
+            return creationDate;
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException("creationTime format invalid: " + creationTimeStr, e);
+        }
+    }
 
     /**
      * Extracts the creationTime from the merged metadata XML.
@@ -86,24 +118,7 @@ public class AffinityDomainUtility {
                         
                         if (values.getLength() > 0) {
                             Element value = (Element) values.item(0);
-                            String creationTimeStr = value.getTextContent().trim();
-                            
-                            if (creationTimeStr.isEmpty()) {
-                                throw new IllegalArgumentException("creationTime value is empty");
-                            }
-                            
-                            // Extract date part (first 8 characters: YYYYMMDD)
-                            if (creationTimeStr.length() < 8) {
-                                throw new IllegalArgumentException(
-                                    "creationTime format invalid: " + creationTimeStr + " (expected at least YYYYMMDD)"
-                                );
-                            }
-                            
-                            String datePart = creationTimeStr.substring(0, 8);
-                            LocalDate creationDate = LocalDate.parse(datePart, CREATION_TIME_FORMATTER);
-                            
-                            log.debug("Extracted creationTime: {} -> {}", creationTimeStr, creationDate);
-                            return creationDate;
+                            return parseCreationTime(value.getTextContent());
                         }
                     }
                     

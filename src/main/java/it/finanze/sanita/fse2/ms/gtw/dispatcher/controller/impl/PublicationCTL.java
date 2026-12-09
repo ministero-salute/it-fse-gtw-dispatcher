@@ -893,7 +893,7 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 									jwtPayloadToken, typeIdExtension,idDoc);
 			}
 			//Check documents
-			PregressoDocumentReferenceDTO docRef = pregressoDocumentChecks(jwtPayloadToken, jsonObj, bytePDF, cda, LocalDate.now());
+			PregressoDocumentReferenceDTO docRef = pregressoDocumentChecks(jwtPayloadToken, jsonObj, bytePDF, cda, extractCreationDate(docMetadata, idDoc));
 			// Retrieve validation result and call the fhirMappingEngine
 			ValidationCreationInputDTO validationInfo = new ValidationCreationInputDTO();
 			validationInfo.setValidationData(executePublicationPregresso(validationInfo, jwtPayloadToken, docRef, bytePDF, cda, wii));
@@ -925,6 +925,25 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 		logger.info(Constants.App.LOG_TYPE_CONTROL,validationInfo.getValidationData().getWorkflowInstanceId(),String.format("Pregresso - Publication CDA completed for workflow instance id %s", validationInfo.getValidationData().getWorkflowInstanceId()), OperationLogEnum.PUB_CDA2, ResultLogEnum.OK, 
 				startDateOperation, getDocumentType(validationInfo.getDocument()), jwtPayloadToken,null,idDoc);
 
+	}
+
+	/**
+	 * Extracts the creationTime of the document registered on INI (ITI-18 response),
+	 * used as reference date to resolve the Affinity Domain strategy.
+	 */
+	private LocalDate extractCreationDate(GetDocumentMetadataDTO docMetadata, String idDoc) {
+		String creationTime = docMetadata.getMetadata() != null ? docMetadata.getMetadata().get("creationTime") : null;
+		try {
+			return affinityDomainUtility.parseCreationTime(creationTime);
+		} catch (IllegalArgumentException ex) {
+			log.error("Cannot extract creationTime from INI metadata for document {}: {}", idDoc, ex.getMessage());
+			final ErrorResponseDTO error = ErrorResponseDTO.builder()
+					.type(RestExecutionResultEnum.SYNTAX_ERROR.getType())
+					.title(RestExecutionResultEnum.SYNTAX_ERROR.getTitle())
+					.instance(ErrorInstanceEnum.AD_MISSING_REFERENCE_DATE.getInstance())
+					.detail(ex.getMessage()).build();
+			throw new ValidationException(error);
+		}
 	}
 
 	private PregressoDocumentReferenceDTO pregressoDocumentChecks(JWTPayloadDTO jwtPayloadToken, PublicationPregressoReqDTO jsonObj, byte[] bytePDF, String cda, LocalDate date){
