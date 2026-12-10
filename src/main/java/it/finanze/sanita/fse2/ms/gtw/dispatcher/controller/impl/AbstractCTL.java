@@ -172,7 +172,7 @@ public abstract class AbstractCTL {
 	private IAffinityDomainValidationSRV affinityDomainValidationSRV;
 
 	@Autowired
-	private AffinityDomainUtility affinityDomainUtility;
+	protected AffinityDomainUtility affinityDomainUtility;
 
 	@Autowired
 	private LoggerHelper logger;

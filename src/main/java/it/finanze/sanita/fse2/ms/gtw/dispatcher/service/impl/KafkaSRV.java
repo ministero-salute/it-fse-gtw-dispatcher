@@ -31,6 +31,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.config.kafka.KafkaTopicCFG;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.JWTPayloadDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.KafkaStatusManagerDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreateReplaceMetadataDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationPregressoReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.AttivitaClinicaEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.DestinationTypeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum;
@@ -124,6 +125,23 @@ public class KafkaSRV implements IKafkaSRV {
 			} else {
 				log.info("PRODUCER TRANSAZIONALE");
 				sendMessage(kafkaTopicCFG.getDispatcherIndexerTopic(), key, kafkaValue, true);
+			}
+		} catch (Exception e) {
+			log.error("Error sending kafka message", e);
+			throw new BusinessException(e);
+		}
+	}
+
+	@Override
+	public void notifyPublisher(final String key, final String kafkaValue, TipoDocAltoLivEnum documentType, DestinationTypeEnum destinationType) {
+		log.debug("Destination: {}", destinationType.name());
+		try {
+			if (StringUtility.isNullOrEmpty(kafkaProducerCFG.getTransactionalId())) {
+				log.info("PRODUCER NON TRANSAZIONALE");
+				sendMessage(kafkaTopicCFG.getDispatcherPublisherTopic(), key, kafkaValue, false);
+			} else {
+				log.info("PRODUCER TRANSAZIONALE");
+				sendMessage(kafkaTopicCFG.getDispatcherPublisherTopic(), key, kafkaValue, true);
 			}
 		} catch (Exception e) {
 			log.error("Error sending kafka message", e);
@@ -315,5 +333,25 @@ public class KafkaSRV implements IKafkaSRV {
 		}
 		return json;
 	}
+
+	@Override
+	public void sendPregressoStatus(String traceId, String workflowInstanceId, EventTypeEnum eventType,  EventStatusEnum eventStatus,
+			String message, PublicationPregressoReqDTO req, JWTPayloadDTO jwtClaimDTO, String callbackUrl) {
+
+				String idDoc= null;
+				AttivitaClinicaEnum tipoAttivita = null;
+
+				if (req != null) {
+					if (req.getIdentificativoDoc() != null) {
+						idDoc = req.getIdentificativoDoc();
+					}
+					if (req.getTipoAttivitaClinica() != null) {
+						tipoAttivita = AttivitaClinicaEnum.valueOf(req.getTipoAttivitaClinica());
+					}
+				sendStatusMessage(traceId, workflowInstanceId, null, eventStatus, message, idDoc, jwtClaimDTO, tipoAttivita, callbackUrl);
+		
+	}
+
+}
 
 }
