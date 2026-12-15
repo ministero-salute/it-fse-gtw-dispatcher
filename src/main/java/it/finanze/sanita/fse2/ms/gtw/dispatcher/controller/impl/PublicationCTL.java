@@ -893,6 +893,8 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 			// Send data to EDS
 			sendDataToEDS(validationInfo, jwtPayloadToken, idDoc, startDateOperation, traceInfoDTO, jsonObj);
 
+		}catch (final NoRecordFoundException exc){
+			throw new IniException(exc.getMessage(), wii);
 		}catch (final Exception exc) {
 			throw exc;
 		}
