@@ -92,6 +92,40 @@ public enum LowLevelDocEnum {
 	 * @param profile canonical URL del profilo
 	 * @return l'enum corrispondente o {@code null} se il profilo non è mappato
 	 */
+	/**
+	 * The AD 2.6.4 formatCode value set has no code for direct FHIR documents of these types,
+	 * so the formatCode of the equivalent CDA template is used. Only unambiguous typeCodes
+	 * (one CDA template per document type) are mapped.
+	 */
+	private static final Map<String, LowLevelDocEnum> TYPE_CODE_MAP = Map.ofEntries(
+			Map.entry("11502-2", REFERTO_LABORATORIO),
+			Map.entry("68604-8", REFERTO_RADIOLOGIA),
+			Map.entry("34105-7", LETTERA_DIMISSIONE_OSPEDALIERA),
+			Map.entry("59258-4", VERBALE_PRONTO_SOCCORSO),
+			Map.entry("60591-5", PROFILO_SANITARIO_SINTETICO),
+			Map.entry("11488-4", REFERTO_SPECIALISTICA_AMBULATORIALE),
+			Map.entry("11526-1", REFERTO_DI_ANATOMIA_PATOLOGICA),
+			Map.entry("18776-5", PIANO_TERAPEUTICO),
+			Map.entry("87273-9", SCHEDA_SINGOLA_VACCINAZIONE),
+			Map.entry("82593-5", CERTIFICATO_VACCINALE),
+			Map.entry("111490-9", LETTERA_INVITO_VACCINAZIONE),
+			Map.entry("108276-7", LETTERA_INVITO_SCREENING),
+			Map.entry("75496-0", REFERTO_TELEVISITA),
+			Map.entry("85208-7", RELAZIONE_TELECONSULTO),
+			Map.entry("100971-1", CARTELLA_CLINICA),
+			Map.entry("101881-1", TESSERA_PORTATORE_IMPIANTO));
+
+	/**
+	 * Returns the CDA-equivalent formatCode for a LOINC typeCode, or {@code null} when the typeCode
+	 * has no single CDA template.
+	 */
+	public static LowLevelDocEnum fromTypeCode(String typeCode) {
+		if (typeCode == null || typeCode.isBlank()) {
+			return null;
+		}
+		return TYPE_CODE_MAP.get(typeCode.trim());
+	}
+
 	public static LowLevelDocEnum fromFhirProfile(String profile) {
 		if (profile == null || profile.isBlank()) {
 			return null;

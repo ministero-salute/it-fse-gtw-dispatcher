@@ -128,6 +128,60 @@ public final class FhirUtility {
 	}
 
 	/**
+	 * Resolves a reference to the resource of the Bundle entry it points to.
+	 * The reference is matched against the entry fullUrl (e.g. "urn:uuid:..." or an absolute URL)
+	 * or against the relative form "ResourceType/id".
+	 *
+	 * @return the referenced resource node, or {@code null} if no entry matches
+	 */
+	public static JsonNode resolveReference(String bundleJson, String reference) {
+	    if (isNullOrEmpty(bundleJson) || isNullOrEmpty(reference)) return null;
+
+	    try {
+	        JsonNode entries = objectMapper.readTree(bundleJson).path("entry");
+	        if (!entries.isArray()) return null;
+
+	        for (JsonNode entry : entries) {
+	            JsonNode resource = entry.path("resource");
+	            if (resource.isMissingNode()) continue;
+
+	            String fullUrl = entry.path("fullUrl").asText(null);
+	            String relative = resource.path("resourceType").asText("") + "/" + resource.path("id").asText("");
+	            if (reference.equals(fullUrl) || reference.equals(relative)
+	                    || (fullUrl != null && fullUrl.endsWith("/" + reference))) {
+	                return resource;
+	            }
+	        }
+	    } catch (Exception e) {
+	        log.error("Errore durante la risoluzione della reference FHIR {}: {}", reference, e.getMessage(), e);
+	        throw new BusinessException("Errore durante la risoluzione della reference FHIR: " + e.getMessage(), e);
+	    }
+	    return null;
+	}
+
+	/**
+	 * Returns the resource of the first Bundle entry of the given type, or {@code null} if absent.
+	 */
+	public static JsonNode firstResource(String bundleJson, String resourceType) {
+	    if (isNullOrEmpty(bundleJson) || isNullOrEmpty(resourceType)) return null;
+
+	    try {
+	        JsonNode entries = objectMapper.readTree(bundleJson).path("entry");
+	        if (!entries.isArray()) return null;
+	        for (JsonNode entry : entries) {
+	            JsonNode resource = entry.path("resource");
+	            if (resourceType.equals(resource.path("resourceType").asText(null))) {
+	                return resource;
+	            }
+	        }
+	    } catch (Exception e) {
+	        log.error("Errore durante la lettura della risorsa FHIR {}: {}", resourceType, e.getMessage(), e);
+	        throw new BusinessException("Errore durante la lettura della risorsa FHIR: " + e.getMessage(), e);
+	    }
+	    return null;
+	}
+
+	/**
      * Estrae un singolo valore da una specifica entry del Bundle FHIR.
      */
 	public static String extractValue(String bundleJson, String entryResourceType, String jsonPath) {

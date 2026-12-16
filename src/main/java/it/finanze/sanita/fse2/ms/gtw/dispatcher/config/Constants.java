@@ -133,6 +133,15 @@ public final class Constants {
 	public static final class OIDS {
 
         public static final String OID_MEF = "2.16.840.1.113883.2.9.4.3.2";
+
+        // OID of the VAT number (partita IVA) of a legal entity, AD 2.6.4 [CONF-9]
+        public static final String OID_PARTITA_IVA = "2.16.840.1.113883.2.9.6.3.2";
+
+        // Root of the NRE (dematerialized prescription number) in the source document
+        public static final String OID_NRE_SOURCE = "2.16.840.1.113883.2.9.4.3.9";
+
+        // OID required by the AD for the NRE in referenceIdList (AD 2.6.4 §2.14)
+        public static final String OID_NRE_REFERENCE_ID = "2.16.840.1.113883.2.9.4.3.8";
         
         private OIDS() {
             //This method is intentionally left blank.

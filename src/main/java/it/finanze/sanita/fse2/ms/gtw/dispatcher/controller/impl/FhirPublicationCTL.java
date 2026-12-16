@@ -280,7 +280,7 @@ public class FhirPublicationCTL extends AbstractCTL implements IFhirPublicationC
 		ResourceDTO fhirResourcesDTO = null;
 		try {
 			fhirResourcesDTO = documentReferenceSRV.createFhirResourcesFromBundle(bundle, jwtPayloadToken.getSubject_role(), jsonObj, bytePDF.length, documentSha256, 
-					jwtPayloadToken.getSubject_organization_id(), jwtPayloadToken.getLocality(), sha1);
+					jwtPayloadToken.getSubject_organization_id(), jwtPayloadToken.getLocality(), sha1, jwtPayloadToken.getPerson_id());
 			
 			if(!StringUtility.isNullOrEmpty(fhirResourcesDTO.getErrorMessage())){
 					final ErrorResponseDTO error = ErrorResponseDTO.builder()

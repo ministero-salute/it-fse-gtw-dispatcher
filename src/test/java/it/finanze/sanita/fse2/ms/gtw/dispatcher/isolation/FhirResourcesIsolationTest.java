@@ -46,8 +46,10 @@ class FhirResourcesIsolationTest {
     static final String BUNDLE = """
         {"resourceType":"Bundle","type":"document","identifier":{"system":"urn:test","value":"document"},"entry":[
         {"resource":{"resourceType":"Patient","identifier":[{"value":"RSSMRA22A01A399Z","system":"urn:cf"}]}},
-        {"resource":{"resourceType":"Practitioner","identifier":[{"value":"AUTHOR","system":"urn:author"}]}},
+        {"fullUrl":"urn:uuid:other","resource":{"resourceType":"Practitioner","identifier":[{"value":"OTHER","system":"urn:oid:9.9.9"}]}},
+        {"fullUrl":"urn:uuid:author","resource":{"resourceType":"Practitioner","identifier":[{"value":"AUTHOR","system":"urn:oid:1.2.3"}]}},
         {"resource":{"resourceType":"Composition","confidentiality":"N","date":"20261030120000","title":"Clinical report",
+          "author":[{"reference":"urn:uuid:author"}],
           "encounter":{"reference":"Encounter/1"},"type":{"coding":[{"code":"11502-2","display":"Laboratory report"}]}}}]}
         """;
 
@@ -94,13 +96,16 @@ class FhirResourcesIsolationTest {
     @Test
     void mapsDirectFhirMetadataAndAddsDocumentReference() throws Exception {
         when(client.addDocumentReferenceToBundle(any())).thenReturn(new TransformResDTO(null, new Document("resourceType", "Bundle")));
-        var result = service.createFhirResourcesFromBundle(BUNDLE, "APR", request(), 12, "hash", "080", "institution", "sha1");
+        var result = service.createFhirResourcesFromBundle(BUNDLE, "APR", request(), 12, "hash", "080", "institution", "sha1", "RSSMRA22A01A399Z^^^&2.16.840.1.113883.2.9.4.3.2&ISO");
         var entry = json.readTree(result.getDocumentEntryJson());
-        assertEquals("RSSMRA22A01A399Z", entry.path("patientId").asText());
+        // patientId comes from the validated JWT person_id, not from the bundle
+        assertEquals("RSSMRA22A01A399Z^^^&2.16.840.1.113883.2.9.4.3.2&ISO", entry.path("patientId").asText());
         assertEquals("Clinical report", entry.path("title").asText());
-        assertEquals("AUTHOR^^^^^^^^&urn:author&ISO", entry.path("author").asText());
+        // authorPerson comes from the resource referenced by Composition.author, not from the first Practitioner
+        assertEquals("AUTHOR^^^^^^^^&1.2.3&ISO", entry.path("author").asText());
         assertEquals("11502-2", entry.path("typeCode").asText());
-        assertEquals("Encounter/1", entry.path("referenceIdList").get(0).asText());
+        // Composition.encounter is not an order identifier: no NRE, so referenceIdList is not set
+        assertTrue(entry.path("referenceIdList").isMissingNode() || entry.path("referenceIdList").isNull() || entry.path("referenceIdList").isEmpty());
         verify(client).addDocumentReferenceToBundle(argThat(r -> BUNDLE.equals(r.getBundleJson())));
         verify(client, never()).callConvertCdaInBundle(any());
         assertTrue(result.getBundleJson().contains("Bundle"));

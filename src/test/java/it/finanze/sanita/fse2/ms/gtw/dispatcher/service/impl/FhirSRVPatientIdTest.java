@@ -61,8 +61,19 @@ class FhirSRVPatientIdTest {
 
 	@Test
 	void authorWithUrnOidSystem() throws Exception {
+		// The author is resolved through Composition.author, not taken from the first Practitioner
+		String bundle = "{\"resourceType\":\"Bundle\",\"type\":\"document\",\"entry\":["
+				+ "{\"fullUrl\":\"urn:uuid:c1\",\"resource\":{\"resourceType\":\"Composition\",\"author\":[{\"reference\":\"urn:uuid:p1\"}]}},"
+				+ "{\"fullUrl\":\"urn:uuid:p1\",\"resource\":{\"resourceType\":\"Practitioner\",\"identifier\":["
+				+ "{\"system\":\"urn:oid:2.16.840.1.113883.2.9.4.3.2\",\"value\":\"PROVAX00X00X000Y\"}]}}]}";
+		AuthorSlotDTO out = author(bundle);
+		assertEquals("PROVAX00X00X000Y^^^^^^^^&2.16.840.1.113883.2.9.4.3.2&ISO", out.getAuthor());
+	}
+
+	@Test
+	void authorWithoutCompositionAuthorIsNotTakenFromFirstPractitioner() throws Exception {
 		AuthorSlotDTO out = author(bundle("Practitioner",
 				"{\"system\":\"urn:oid:2.16.840.1.113883.2.9.4.3.2\",\"value\":\"PROVAX00X00X000Y\"}"));
-		assertEquals("PROVAX00X00X000Y^^^^^^^^&2.16.840.1.113883.2.9.4.3.2&ISO", out.getAuthor());
+		assertNull(out.getAuthor());
 	}
 }

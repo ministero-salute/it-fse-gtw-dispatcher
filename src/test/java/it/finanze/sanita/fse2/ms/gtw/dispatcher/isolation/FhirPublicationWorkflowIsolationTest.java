@@ -89,7 +89,7 @@ class FhirPublicationWorkflowIsolationTest {
         mapped.setBundleJson("{\"resourceType\":\"Bundle\"}");
         mapped.setDocumentEntryJson("document-entry");
         mapped.setSubmissionSetEntryJson("submission-entry");
-        when(mapping.createFhirResourcesFromBundle(anyString(), any(), any(), anyInt(), anyString(), any(), any(), anyString())).thenReturn(mapped);
+        when(mapping.createFhirResourcesFromBundle(anyString(), any(), any(), anyInt(), anyString(), any(), any(), anyString(), any())).thenReturn(mapped);
         var transaction = new ResourceDTO();
         transaction.setBundleJson("{\"resourceType\":\"Bundle\",\"type\":\"transaction\"}");
         when(mapping.convertDocumentToTransaction(anyString())).thenReturn(transaction);

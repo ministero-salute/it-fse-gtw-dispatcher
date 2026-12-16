@@ -17,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -58,8 +59,10 @@ public class FhirSRV implements IFhirSRV {
     private static final String PATH_AUTHOR_ID = "ClinicalDocument > author > assignedAuthor > id, ClinicalDocument > author > assignedAuthor > hl7|id";
     private static final String EXTENSION_ATTRIBUTE = "extension";
     private static final String URN_OID_PREFIX = "urn:oid:";
+    private static final String FISCAL_CODE_SYSTEM = "http://hl7.it/fhir/itcore/CodeSystem/cs-codicefiscale";
     private static final String CX_PATIENT_SEPARATOR = "^^^&";
     private static final String REFERENCE_ID_LIST_SUFFIX = "&ISO^urn:ihe:iti:xds:2013:order";
+    private static final String BASED_ON_ORDER_EXTENSION = "composition-basedOn-order-or-requisition";
 
     @Autowired private FhirMappingClient client;
     @Autowired private IConfigSRV configSrv;
@@ -75,9 +78,10 @@ public class FhirSRV implements IFhirSRV {
 
     @Override
     public ResourceDTO createFhirResourcesFromBundle(final String fhirBundleJson, String authorRole, final PublicationCreateReplaceMetadataDTO requestBody,
-            final Integer size, final String hash, String organizationId, final String authorInstitution, String sha1) {
+            final Integer size, final String hash, String organizationId, final String authorInstitution, String sha1,
+            final String personId) {
 
-        return createBaseResource(fhirBundleJson, authorRole, requestBody, size, hash, "", "", organizationId, authorInstitution, sha1, false, null);
+        return createBaseResource(fhirBundleJson, authorRole, requestBody, size, hash, "", "", organizationId, authorInstitution, sha1, false, personId);
     }
     @Override
     public ResourceDTO convertDocumentToTransaction(String bundleJson) throws IOException {
@@ -118,10 +122,11 @@ public class FhirSRV implements IFhirSRV {
 
             if (isCdaInput) {
                 metadata.put(DocumentMetadataKeyEnum.RAW_CDA, inputData);
-                // Il patientId deve coincidere con il person_id del JWT validato, non con il primo <id> del CDA
-                if (!StringUtility.isNullOrEmpty(personId)) {
-                    metadata.put(DocumentMetadataKeyEnum.PATIENT_ID, personId);
-                }
+            }
+            // The patientId must match the validated JWT person_id (already CX with the MEF OID),
+            // for both CDA and direct FHIR; the document value is only a fallback.
+            if (!StringUtility.isNullOrEmpty(personId)) {
+                metadata.put(DocumentMetadataKeyEnum.PATIENT_ID, personId);
             }
 
             DocumentEntryDTO docEntry = setDocumentEntryFields(requestBody, size, sha1, authorSlot, metadata);
@@ -324,6 +329,137 @@ public class FhirSRV implements IFhirSRV {
         return cf + CX_PATIENT_SEPARATOR + oid + "&ISO";
     }
 
+    /**
+     * Builds authorPerson (XCN) from Composition.author. In R4 author is 1..* but author.reference is 0..1,
+     * so every author is scanned in order and, for each one:
+     * <ol>
+     *   <li>the referenced Bundle resource is resolved and its identifiers are used, whatever its type
+     *       (Practitioner, PractitionerRole, Patient, Organization, ...);</li>
+     *   <li>if the reference is missing or cannot be resolved, author.identifier is used.</li>
+     * </ol>
+     * The cs-codicefiscale identifier is preferred: for a person it holds the fiscal code (MEF OID), for an
+     * Organization the VAT number (partitaIva slice, P.IVA OID), as required by AD [CONF-9]. Otherwise the
+     * first identifier whose system is an OID is used. The first author yielding a usable identifier wins.
+     * <p>
+     * If no author yields a usable identifier, authorPerson is left empty and the publication goes on:
+     * INI is the one rejecting the document, since authorPerson is mandatory for the AD ([CONF-1]).
+     *
+     * @return the XCN value, or {@code null} if no author has a usable identifier
+     */
+    private static String buildAuthorPersonFromComposition(final String bundleJson) {
+        JsonNode composition = FhirUtility.firstResource(bundleJson, "Composition");
+        JsonNode authors = composition != null ? composition.path("author") : null;
+        if (authors == null || !authors.isArray() || authors.isEmpty()) {
+            log.warn("Composition.author assente: authorPerson non valorizzato");
+            return null;
+        }
+
+        for (JsonNode author : authors) {
+            String authorRef = author.path("reference").asText(null);
+            JsonNode authorResource = FhirUtility.resolveReference(bundleJson, authorRef);
+
+            String authorPerson = null;
+            if (authorResource != null) {
+                boolean isOrganization = "Organization".equals(authorResource.path("resourceType").asText(null));
+                authorPerson = toXcn(authorResource.path("identifier"), isOrganization);
+            }
+            if (authorPerson == null && author.has("identifier")) {
+                // Author expressed only by identifier (no resolvable reference): the target type is unknown,
+                // unless declared in author.type
+                boolean isOrganization = "Organization".equals(author.path("type").asText(null));
+                authorPerson = toXcn(author.path("identifier"), isOrganization);
+            }
+            if (authorPerson != null) {
+                return authorPerson;
+            }
+            log.warn("Composition.author {} senza identifier con codice fiscale o OID", authorRef != null ? authorRef : "(senza reference)");
+        }
+
+        log.warn("Nessun Composition.author con identifier utilizzabile: authorPerson non valorizzato, INI rifiuterà il documento");
+        return null;
+    }
+
+    /**
+     * Converts one identifier or a list of identifiers into an XCN value, preferring the cs-codicefiscale one.
+     */
+    private static String toXcn(final JsonNode identifiers, final boolean isOrganization) {
+        if (identifiers == null || identifiers.isMissingNode() || identifiers.isNull()) {
+            return null;
+        }
+        Iterable<JsonNode> list = identifiers.isArray() ? identifiers : List.of(identifiers);
+
+        JsonNode selected = null;
+        String root = null;
+        for (JsonNode identifier : list) {
+            String system = identifier.path("system").asText(null);
+            if (FISCAL_CODE_SYSTEM.equals(system)) {
+                selected = identifier;
+                root = isOrganization ? Constants.OIDS.OID_PARTITA_IVA : Constants.OIDS.OID_MEF;
+                break;
+            }
+            if (selected == null && system != null && system.startsWith(URN_OID_PREFIX)) {
+                selected = identifier;
+                root = stripUrnOid(system);
+            }
+        }
+
+        String value = selected != null ? selected.path("value").asText(null) : null;
+        if (StringUtility.isNullOrEmpty(value) || StringUtility.isNullOrEmpty(root)) {
+            return null;
+        }
+        return value + "^^^^^^^^&" + root + "&ISO";
+    }
+
+    /**
+     * Builds referenceIdList from the NRE of the orders the report is based on, as the CDA flow does
+     * with inFulfillmentOf/order/id. Orders are reached through DiagnosticReport.basedOn and through the
+     * Composition basedOn-order-or-requisition extension (Reference or Identifier). Only a requisition whose
+     * system is the NRE OID is kept, and it is sent with the OID required by the AD (§2.14).
+     */
+    private static List<String> buildReferenceIdListFromFhir(final String bundleJson) {
+        List<JsonNode> requisitions = new ArrayList<>();
+
+        for (String ref : FhirUtility.extractValues(bundleJson, "DiagnosticReport", "basedOn[*].reference")) {
+            JsonNode serviceRequest = FhirUtility.resolveReference(bundleJson, ref);
+            if (serviceRequest != null && "ServiceRequest".equals(serviceRequest.path("resourceType").asText(null))) {
+                requisitions.add(serviceRequest.path("requisition"));
+            }
+        }
+
+        JsonNode composition = FhirUtility.firstResource(bundleJson, "Composition");
+        if (composition != null) {
+            for (JsonNode ext : composition.path("extension")) {
+                if (!ext.path("url").asText("").endsWith(BASED_ON_ORDER_EXTENSION)) {
+                    continue;
+                }
+                if (ext.has("valueIdentifier")) {
+                    requisitions.add(ext.path("valueIdentifier"));
+                } else if (ext.has("valueReference")) {
+                    JsonNode target = FhirUtility.resolveReference(bundleJson, ext.path("valueReference").path("reference").asText(null));
+                    if (target != null && "ServiceRequest".equals(target.path("resourceType").asText(null))) {
+                        requisitions.add(target.path("requisition"));
+                    }
+                }
+            }
+        }
+
+        List<String> out = new ArrayList<>();
+        for (JsonNode requisition : requisitions) {
+            String system = requisition.path("system").asText(null);
+            String value = requisition.path("value").asText(null);
+            if (!StringUtility.isNullOrEmpty(value) && Constants.OIDS.OID_NRE_SOURCE.equals(stripUrnOid(system))) {
+                String entry = value + "^^^&" + Constants.OIDS.OID_NRE_REFERENCE_ID + REFERENCE_ID_LIST_SUFFIX;
+                if (!out.contains(entry)) {
+                    out.add(entry);
+                }
+            }
+        }
+        if (out.isEmpty() && !requisitions.isEmpty()) {
+            log.warn("Nessuna ServiceRequest.requisition con system NRE {}: referenceIdList non valorizzato", Constants.OIDS.OID_NRE_SOURCE);
+        }
+        return out;
+    }
+
     private static String stripUrnOid(final String system) {
         if (system != null && system.startsWith(URN_OID_PREFIX)) {
             return system.substring(URN_OID_PREFIX.length());
@@ -356,13 +492,12 @@ public class FhirSRV implements IFhirSRV {
         author.setAuthorInstitution(authorInstitution);
 
         try {
-            String cfAuthor = FhirUtility.extractValue(fhirBundleJson, "Practitioner", "identifier[0].value");
-            String rootAuthor = FhirUtility.extractValue(fhirBundleJson, "Practitioner", "identifier[0].system");
-
-            if (!StringUtility.isNullOrEmpty(cfAuthor) && !StringUtility.isNullOrEmpty(rootAuthor)) {
-                author.setAuthor(cfAuthor + "^^^^^^^^&" + stripUrnOid(rootAuthor) + "&ISO");
+            String authorPerson = buildAuthorPersonFromComposition(fhirBundleJson);
+            if (!StringUtility.isNullOrEmpty(authorPerson)) {
+                author.setAuthor(authorPerson);
+            } else {
+                log.warn("Autore non determinabile da Composition.author: authorPerson non valorizzato");
             }
-
         } catch (Exception ex) {
             log.warn("Autore non trovato nel FHIR Bundle, utilizzo solo authorRole e authorInstitution");
         }
@@ -441,19 +576,25 @@ public class FhirSRV implements IFhirSRV {
                 metadata.put(DocumentMetadataKeyEnum.TYPE_DISPLAY, typeDisplay);
             }
 
-            // FormatCode: nel CDA è il templateId, nel FHIR si ricava dal profilo dichiarato (meta.profile)
-            List<String> profiles = new ArrayList<>(FhirUtility.extractValues(bundleJson, "Bundle", "meta.profile"));
-            profiles.addAll(FhirUtility.extractValues(bundleJson, "Composition", "meta.profile"));
-            LowLevelDocEnum formatEnum = profiles.stream()
-                    .map(LowLevelDocEnum::fromFhirProfile)
-                    .filter(Objects::nonNull)
-                    .findFirst()
-                    .orElse(null);
+            // FormatCode: the AD has no value set for direct FHIR documents, so the formatCode of the
+            // equivalent CDA template is derived from Composition.type (1..1). The declared meta.profile
+            // is only a fallback, since it is optional (0..*).
+            LowLevelDocEnum formatEnum = LowLevelDocEnum.fromTypeCode(typeCode);
+            List<String> profiles = new ArrayList<>();
+            if (formatEnum == null) {
+                profiles.addAll(FhirUtility.extractValues(bundleJson, "Bundle", "meta.profile"));
+                profiles.addAll(FhirUtility.extractValues(bundleJson, "Composition", "meta.profile"));
+                formatEnum = profiles.stream()
+                        .map(LowLevelDocEnum::fromFhirProfile)
+                        .filter(Objects::nonNull)
+                        .findFirst()
+                        .orElse(null);
+            }
             if (formatEnum != null) {
                 metadata.put(DocumentMetadataKeyEnum.FORMAT_CODE, formatEnum.getCode());
                 metadata.put(DocumentMetadataKeyEnum.FORMAT_DISPLAY, formatEnum.getDescription());
             } else {
-                log.warn("FormatCode non determinabile: nessun profilo FHIR mappato tra {}", profiles);
+                log.warn("FormatCode non determinabile: typeCode {} senza template CDA e nessun profilo FHIR mappato tra {}", typeCode, profiles);
             }
 
             String creationTime = FhirUtility.extractValue(bundleJson, "Composition", "date");
@@ -461,7 +602,7 @@ public class FhirSRV implements IFhirSRV {
                 metadata.put(DocumentMetadataKeyEnum.CREATION_TIME, DateUtility.convertDateCda(creationTime));
             }
 
-            List<String> referenceIds = FhirUtility.extractValues(bundleJson, "Composition", "encounter.reference");
+            List<String> referenceIds = buildReferenceIdListFromFhir(bundleJson);
             if (!referenceIds.isEmpty()) {
                 metadata.put(DocumentMetadataKeyEnum.REFERENCE_ID_LIST, referenceIds);
             }

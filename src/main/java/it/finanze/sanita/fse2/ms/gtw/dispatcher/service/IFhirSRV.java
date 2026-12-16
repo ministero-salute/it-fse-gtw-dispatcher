@@ -22,7 +22,7 @@ public interface IFhirSRV {
             String transformId, String engineId, String organizationId, String authorInstitution, String sha1, String personId);
 
     ResourceDTO createFhirResourcesFromBundle(String fhirBundleJson, String authorRole, PublicationCreateReplaceMetadataDTO requestBody,
-            Integer size, String hash, String organizationId, String authorInstitution, String sha1);
+            Integer size, String hash, String organizationId, String authorInstitution, String sha1, String personId);
 
     ResourceDTO convertDocumentToTransaction(String bundleJson) throws IOException;
 
