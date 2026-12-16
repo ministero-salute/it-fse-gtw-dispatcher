@@ -65,4 +65,8 @@ public final class IniClientRoutes {
         return base().pathSegment(API_VERSION, GET_DOCUMENT_METADATA_PATH, id).build().toUriString();
     }
 
+    public String updateEdsPublished(String id) {
+        return base().pathSegment(API_VERSION, UPDATE_EDS_PUBLISHED_PATH, id).build().toUriString();
+    }
+
 }

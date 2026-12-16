@@ -13,6 +13,7 @@ package it.finanze.sanita.fse2.ms.gtw.dispatcher.client;
 
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.GetDocumentMetadataDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.IniAuditsDto;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.JWTPayloadDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.DeleteRequestDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.IniMetadataUpdateOscuramentoReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.IniMetadataUpdateReqDTO;
@@ -43,5 +44,11 @@ public interface IIniClient {
 	 * documentType, authorInstitution, administrativeRequest e slot EDSpublished.
 	 */
 	GetDocumentMetadataDTO documentMetadata(IniReferenceRequestDTO request, String workflowInstanceId);
+
+	/**
+	 * Chiama PUT /v1/ini-update-eds-published/{idDoc} su ini-client: ITI-57 che modifica solo il metadato
+	 * urn:ita:fse:2025:EDSpublished. Un rifiuto di INI arriva come esito=false con il messaggio di INI.
+	 */
+	IniTraceResponseDTO updateEdsPublished(String idDoc, JWTPayloadDTO token, String workflowInstanceId, String edsPublished);
 
 }

@@ -15,6 +15,7 @@ import static it.finanze.sanita.fse2.ms.gtw.dispatcher.client.routes.base.Client
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.client.routes.base.ClientRoutes.Ini.GET_DOCUMENT_METADATA_PATH;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.client.routes.base.ClientRoutes.Ini.REFERENCE_PATH;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.client.routes.base.ClientRoutes.Ini.UPDATE_PATH;
+import static it.finanze.sanita.fse2.ms.gtw.dispatcher.client.routes.base.ClientRoutes.Ini.UPDATE_EDS_PUBLISHED_PATH;
 import static org.springframework.http.HttpMethod.DELETE;
 import static org.springframework.http.HttpMethod.POST;
 import static org.springframework.http.HttpMethod.PUT;
@@ -37,6 +38,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.client.routes.IniClientRoutes;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.config.MicroservicesURLCFG;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.GetDocumentMetadataDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.IniAuditsDto;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.JWTPayloadDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.DeleteRequestDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.IniMetadataUpdateOscuramentoReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.IniMetadataUpdateReqDTO;
@@ -206,6 +208,39 @@ public class IniClient extends AbstractClient implements IIniClient {
 		}
 
 		return output;
+	}
+
+	@Override
+	public IniTraceResponseDTO updateEdsPublished(String idDoc, JWTPayloadDTO token, String workflowInstanceId, String edsPublished) {
+		String endpoint = routes.updateEdsPublished(idDoc);
+		log.debug("{} - Executing request: {}", routes.identifier(), endpoint);
+
+		Map<String, Object> requestBody = new HashMap<>();
+		requestBody.put("token", token);
+		requestBody.put("workflowInstanceId", workflowInstanceId);
+		requestBody.put("edsPublished", edsPublished);
+		try {
+			ResponseEntity<IniTraceResponseDTO> response = restTemplateIni.exchange(endpoint, PUT, new HttpEntity<>(requestBody), IniTraceResponseDTO.class);
+			IniTraceResponseDTO output = response.getBody();
+			if (output == null) {
+				return failedEdsPublishedUpdate("Risposta vuota da " + UPDATE_EDS_PUBLISHED_PATH);
+			}
+			return output;
+		} catch (RestClientResponseException ex) {
+			// Not blocking for the caller (pregresso): the error becomes a warning of the response
+			log.error("{} - Error while updating EDSpublished: HTTP {}", routes.identifier(), ex.getStatusCode().value(), ex);
+			return failedEdsPublishedUpdate("Errore " + ex.getStatusCode().value() + " da " + UPDATE_EDS_PUBLISHED_PATH);
+		} catch (ResourceAccessException ex) {
+			log.error("{} - Error while updating EDSpublished: {}", routes.identifier(), ex.getMessage(), ex);
+			return failedEdsPublishedUpdate("Timeout o errore di connessione verso " + UPDATE_EDS_PUBLISHED_PATH);
+		}
+	}
+
+	private static IniTraceResponseDTO failedEdsPublishedUpdate(String message) {
+		IniTraceResponseDTO out = new IniTraceResponseDTO();
+		out.setEsito(false);
+		out.setMessage(message);
+		return out;
 	}
 
 	
