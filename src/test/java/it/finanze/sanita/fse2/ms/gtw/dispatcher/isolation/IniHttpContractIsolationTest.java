@@ -83,6 +83,36 @@ class IniHttpContractIsolationTest {
         server.verify();
     }
 
+    /**
+     * Same error handler as the real restTemplateIni bean: a failed INI update answered with HTTP 200 and
+     * esito=false must reach the controller as a response (so that it can start the async retry), not as an exception.
+     */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void failedUpdateWithEsitoFalseIsAResponseThroughTheRealErrorHandler(boolean v2) {
+        var rest = new RestTemplate();
+        rest.setErrorHandler(new it.finanze.sanita.fse2.ms.gtw.dispatcher.client.RestTemplateResponseErrorHandler());
+        var handled = MockRestServiceServer.bindTo(rest).build();
+        ReflectionTestUtils.setField(client, "restTemplateIni", rest);
+        handled.expect(requestTo("http://ini.test/update/" + (v2 ? "v2" : "v1"))).andExpect(method(HttpMethod.PUT))
+                .andExpect(jsonPath("$.callUpdateV2").doesNotExist())
+                .andRespond(withSuccess("{\"esito\":false,\"message\":\"SEVERITY:ErrorERROR_CODE:CRF1\"}", MediaType.APPLICATION_JSON));
+        var res = client.update(update(), v2);
+        assertFalse(res.getEsito());
+        assertTrue(res.getMessage().contains("CRF1"));
+        handled.verify();
+    }
+
+    @Test void failedUpdateWithHttp500IsStillAnExceptionThroughTheRealErrorHandler() {
+        var rest = new RestTemplate();
+        rest.setErrorHandler(new it.finanze.sanita.fse2.ms.gtw.dispatcher.client.RestTemplateResponseErrorHandler());
+        var handled = MockRestServiceServer.bindTo(rest).build();
+        ReflectionTestUtils.setField(client, "restTemplateIni", rest);
+        handled.expect(requestTo("http://ini.test/update/v1"))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR).contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"SOAP fault\"}"));
+        assertThrows(BusinessException.class, () -> client.update(update(), false));
+        handled.verify();
+    }
+
     private IniMetadataUpdateReqDTO update() {
         return new IniMetadataUpdateReqDTO("document", JwtServiceIsolationTest.payload().build(), "workflow", "<metadata/>", java.util.List.of("SSN"), "REF");
     }

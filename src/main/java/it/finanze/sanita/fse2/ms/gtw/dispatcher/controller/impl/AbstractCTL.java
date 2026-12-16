@@ -1217,7 +1217,7 @@ public abstract class AbstractCTL {
 		}
 
 		if (Boolean.FALSE.equals(res.getEsito())) {
-			return handleIniUpdateError(logTraceDTO, wif, idDoc, jwtPayloadToken, metadatiToUpdate, flowType);
+			return handleIniUpdateError(logTraceDTO, wif, idDoc, jwtPayloadToken, metadatiToUpdate, callUpdateV2, flowType);
 		} else {
 			kafkaSRV.sendUpdateStatus(logTraceDTO.getTraceID(), wif, idDoc, SUCCESS, jwtPayloadToken, "Update ini effettuato correttamente", INI_UPDATE);
 			return res.getMessage();
@@ -1225,14 +1225,16 @@ public abstract class AbstractCTL {
 	}
 	
 	private String handleIniUpdateError(LogTraceInfoDTO logTraceDTO, String wif, String idDoc, JWTPayloadDTO jwtPayloadToken, GetMergedMetadatiDTO metadatiToUpdate,
-			UpdateFlowTypeEnum flowType) {
+			boolean callUpdateV2, UpdateFlowTypeEnum flowType) {
 
 		if (flowType.shouldUseAsyncRetry()) {
 			// Flussi 1 e 3: Retry asincrono tramite Kafka
 			log.info("INI update failed for document {}. Sending to async retry queue (wif={})", idDoc, wif);
-			kafkaSRV.sendUpdateRequest(wif,
-				new IniMetadataUpdateReqDTO(metadatiToUpdate.getMarshallResponse(), jwtPayloadToken, metadatiToUpdate.getDocumentType(), wif, 
-						metadatiToUpdate.getAdministrativeRequest(), metadatiToUpdate.getAuthorInstitution()));
+			final IniMetadataUpdateReqDTO retryReq = new IniMetadataUpdateReqDTO(metadatiToUpdate.getMarshallResponse(), jwtPayloadToken, metadatiToUpdate.getDocumentType(), wif,
+					metadatiToUpdate.getAdministrativeRequest(), metadatiToUpdate.getAuthorInstitution());
+			// The indexer retries on the same INI transaction: v2 (ITI-57) or v1 (ITI-42)
+			retryReq.setCallUpdateV2(callUpdateV2);
+			kafkaSRV.sendUpdateRequest(wif, retryReq);
 			kafkaSRV.sendUpdateStatus(logTraceDTO.getTraceID(), wif, idDoc, EventStatusEnum.ASYNC_RETRY, jwtPayloadToken, "Transazione presa in carico", INI_UPDATE);
 			return Misc.WARN_ASYNC_TRANSACTION;
 		} else {
