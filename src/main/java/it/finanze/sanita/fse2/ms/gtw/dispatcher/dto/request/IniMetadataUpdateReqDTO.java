@@ -13,12 +13,14 @@ package it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.JWTPayloadDTO;
-import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 @Data
-@AllArgsConstructor
+@NoArgsConstructor
 public class IniMetadataUpdateReqDTO {
 	
     private String marshallData;
@@ -32,4 +34,22 @@ public class IniMetadataUpdateReqDTO {
     private List<String> administrative_request;
     
     private String author_institution;
+
+    /**
+     * Set only on the message published on the INI update retry topic: true when the original
+     * update was an ITI-57 (/v2/ini-update), so that the indexer retries it on the same version.
+     * Null (and therefore not serialized) in the request sent to ini-client.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean callUpdateV2;
+
+    public IniMetadataUpdateReqDTO(final String marshallData, final JWTPayloadDTO token, final String documentType,
+            final String workflow_instance_id, final List<String> administrative_request, final String author_institution) {
+        this.marshallData = marshallData;
+        this.token = token;
+        this.documentType = documentType;
+        this.workflow_instance_id = workflow_instance_id;
+        this.administrative_request = administrative_request;
+        this.author_institution = author_institution;
+    }
 }

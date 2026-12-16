@@ -937,8 +937,11 @@ public abstract class AbstractCTL {
 					// Check response errors
 					if(Boolean.FALSE.equals(res.getEsito())) {
 						// Send to indexer
-						kafkaSRV.sendUpdateRequest(wif, new IniMetadataUpdateReqDTO(metadatiToUpdate.getMarshallResponse(), jwtPayloadToken, metadatiToUpdate.getDocumentType(), wif,
-								metadatiToUpdate.getAdministrativeRequest(), metadatiToUpdate.getAuthorInstitution()));
+						final IniMetadataUpdateReqDTO retryReq = new IniMetadataUpdateReqDTO(metadatiToUpdate.getMarshallResponse(), jwtPayloadToken, metadatiToUpdate.getDocumentType(), wif,
+								metadatiToUpdate.getAdministrativeRequest(), metadatiToUpdate.getAuthorInstitution());
+						// The indexer retries on the same INI transaction: v2 (ITI-57) or v1 (ITI-42)
+						retryReq.setCallUpdateV2(callUpdateV2);
+						kafkaSRV.sendUpdateRequest(wif, retryReq);
 						kafkaSRV.sendUpdateStatus(logTraceDTO.getTraceID(), wif, idDoc, EventStatusEnum.ASYNC_RETRY, jwtPayloadToken, "Transazione presa in carico", INI_UPDATE);
 						warning = Misc.WARN_ASYNC_TRANSACTION;
 					} else {
