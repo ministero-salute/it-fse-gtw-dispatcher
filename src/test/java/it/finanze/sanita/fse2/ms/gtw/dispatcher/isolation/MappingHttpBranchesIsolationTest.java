@@ -88,4 +88,27 @@ class MappingHttpBranchesIsolationTest {
             default -> client.callConvertDocumentInTransaction(mock(FhirDocumentDTO.class));
         };
     }
+
+    @ParameterizedTest @ValueSource(strings = {"none", "configured"})
+    void bundleValidationPostsRawBundleToValidateEndpoint(String mode) {
+        boolean configured = mode.equals("configured");
+        when(flows.getFhirValidationFlowValidations()).thenReturn(configured ? List.of("NORMATIVE_R4_IG", "TRAVERSABILITY") : null);
+        String url = "http://mapping.test/v1/documents/validate" + (configured ? "?validations=NORMATIVE_R4_IG&validations=TRAVERSABILITY" : "");
+        server.expect(requestTo(url)).andExpect(method(HttpMethod.POST))
+            .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+            .andExpect(content().string("{\"resourceType\":\"Bundle\"}"))
+            .andRespond(withSuccess("{\"validationResponse\":{\"results\":[{\"type\":\"TRAVERSABILITY\",\"issues\":[]}]}}", MediaType.APPLICATION_JSON));
+        var res = client.validateBundle("{\"resourceType\":\"Bundle\"}");
+        assertEquals("TRAVERSABILITY", res.getValidationResponse().getResults().get(0).getType());
+        server.verify();
+    }
+
+    @Test void bundleValidationFailuresAreTranslated() {
+        server.expect(anything()).andRespond(withException(new IOException("offline")));
+        assertThrows(ConnectionRefusedException.class, () -> client.validateBundle("{}"));
+        server.reset();
+        server.expect(anything()).andRespond(withServerError());
+        assertThrows(BusinessException.class, () -> client.validateBundle("{}"));
+        server.verify();
+    }
 }

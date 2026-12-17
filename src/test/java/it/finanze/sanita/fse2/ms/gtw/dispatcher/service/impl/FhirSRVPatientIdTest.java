@@ -2,6 +2,9 @@ package it.finanze.sanita.fse2.ms.gtw.dispatcher.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
 
 import java.lang.reflect.Method;
 
@@ -64,5 +67,43 @@ class FhirSRVPatientIdTest {
 		AuthorSlotDTO out = author(bundle("Practitioner",
 				"{\"system\":\"urn:oid:2.16.840.1.113883.2.9.4.3.2\",\"value\":\"PROVAX00X00X000Y\"}"));
 		assertEquals("PROVAX00X00X000Y^^^^^^^^&2.16.840.1.113883.2.9.4.3.2&ISO", out.getAuthor());
+	}
+
+	@Test
+	void patientWithItCoreCodiceFiscaleUriIsMappedToMefOid() throws Exception {
+		assertEquals(EXPECTED, patient(bundle("Patient",
+				"{\"system\":\"http://hl7.it/fhir/itcore/CodeSystem/cs-codicefiscale\",\"value\":\"RSSMRA22A01A399Z\"}")));
+	}
+
+	@Test
+	void patientWithUnknownUriFallsBackToMefOid() throws Exception {
+		assertEquals(EXPECTED, patient(bundle("Patient",
+				"{\"system\":\"http://example.org/ids\",\"value\":\"RSSMRA22A01A399Z\"}")));
+	}
+
+	@Test
+	void authorIsCompositionAuthorWithItCoreUriMapped() throws Exception {
+		String b = "{\"resourceType\":\"Bundle\",\"type\":\"document\",\"entry\":["
+				+ "{\"fullUrl\":\"urn:uuid:c\",\"resource\":{\"resourceType\":\"Composition\",\"author\":[{\"reference\":\"urn:uuid:p2\"}]}},"
+				+ "{\"fullUrl\":\"urn:uuid:p1\",\"resource\":{\"resourceType\":\"Practitioner\",\"id\":\"p1\",\"identifier\":[{\"system\":\"http://hl7.it/fhir/itcore/CodeSystem/cs-codicefiscale\",\"value\":\"MDCPRV80A01H501G\"}]}},"
+				+ "{\"fullUrl\":\"urn:uuid:p2\",\"resource\":{\"resourceType\":\"Practitioner\",\"id\":\"p2\",\"identifier\":[{\"system\":\"http://hl7.it/fhir/itcore/CodeSystem/cs-codicefiscale\",\"value\":\"CTRMNN75E42H501H\"}]}}]}";
+		assertEquals("CTRMNN75E42H501H^^^^^^^^&2.16.840.1.113883.2.9.4.3.2&ISO", author(b).getAuthor());
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<String> referenceIds(String bundle) throws Exception {
+		Method m = FhirSRV.class.getDeclaredMethod("buildReferenceIdListFromFhir", String.class);
+		m.setAccessible(true);
+		return (List<String>) m.invoke(null, bundle);
+	}
+
+	@Test
+	void referenceIdListOnlyFromNreRequisition() throws Exception {
+		String withNre = "{\"resourceType\":\"Bundle\",\"entry\":[{\"resource\":{\"resourceType\":\"ServiceRequest\","
+				+ "\"requisition\":{\"system\":\"urn:oid:2.16.840.1.113883.2.9.4.3.9\",\"value\":\"1300A4000000248\"}}}]}";
+		assertEquals(List.of("1300A4000000248^^^&2.16.840.1.113883.2.9.4.3.8&ISO^urn:ihe:iti:xds:2013:order"), referenceIds(withNre));
+		String withoutSystem = "{\"resourceType\":\"Bundle\",\"entry\":[{\"resource\":{\"resourceType\":\"ServiceRequest\","
+				+ "\"requisition\":{\"value\":\"1300A4000000248\"}}}]}";
+		assertTrue(referenceIds(withoutSystem).isEmpty());
 	}
 }

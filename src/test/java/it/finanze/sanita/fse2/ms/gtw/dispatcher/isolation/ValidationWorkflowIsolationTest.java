@@ -1,5 +1,7 @@
 package it.finanze.sanita.fse2.ms.gtw.dispatcher.isolation;
 
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.TransformResDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.FhirValidationDTO;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -98,5 +100,62 @@ class ValidationWorkflowIsolationTest {
         request.addParameter("requestBody", "{}");
         assertThrows(ValidationException.class, () -> controller.validate(new ValidationCDAReqDTO(), null, request));
         verifyNoInteractions(validator, facade, kafka);
+    }
+
+    private static TransformResDTO mappingValidation(String severity) {
+        var issue = new FhirValidationDTO.ValidationIssueDTO();
+        issue.setSeverity(severity);
+        issue.setMessage("diagnostic");
+        var traversability = new FhirValidationDTO.ValidationResultDTO();
+        traversability.setType("TRAVERSABILITY");
+        traversability.setIssues(severity == null ? List.of() : List.of(issue));
+        var normative = new FhirValidationDTO.ValidationResultDTO();
+        normative.setType("NORMATIVE_R4");
+        normative.setIssues(List.of());
+        var validation = new FhirValidationDTO();
+        validation.setResults(List.of(normative, traversability));
+        var res = new TransformResDTO();
+        res.setValidationResponse(validation);
+        return res;
+    }
+
+    private org.springframework.http.ResponseEntity<it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.ValidationResDTO> fhirR4(ActivityEnum activity) throws Exception {
+        request.addParameter("requestBody", "{\"activity\":\"" + activity + "\",\"mode\":\"RESOURCE\"}");
+        var pdf = DocumentUtilitiesIsolationTest.pdf(FhirResourcesIsolationTest.BUNDLE.replace("\n", ""));
+        return controller.fhirR4Validate(new ValidationFHIRReqDTO(), new MockMultipartFile("file", "bundle.pdf", "application/pdf", pdf), request);
+    }
+
+    @ParameterizedTest @EnumSource(ActivityEnum.class)
+    void fhirR4ValidationUsesMappingEngineAndPersistsOnlyValidation(ActivityEnum activity) throws Exception {
+        var mapping = inject("fhirClient", IFhirMappingClient.class);
+        var fhirValidator = inject("fhirValidatorClient", IFhirValidatorClient.class);
+        when(mapping.validateBundle(anyString())).thenReturn(mappingValidation("WARNING"));
+        var result = fhirR4(activity);
+        assertEquals(200, result.getStatusCode().value());
+        assertEquals("TRAVERSABILITY - WARNING: diagnostic", result.getBody().getWarning());
+        assertEquals("issuer", request.getAttribute("JWT_ISSUER"));
+        verify(mapping).validateBundle(anyString());
+        verifyNoInteractions(fhirValidator, validator);
+        verify(facade, times(activity == ActivityEnum.VALIDATION ? 1 : 0)).create(anyString(), anyString(), isNull(), isNull());
+        verify(kafka, times(activity == ActivityEnum.VERIFICA ? 0 : 1)).sendValidationStatus(anyString(), anyString(), eq(EventStatusEnum.SUCCESS), isNull(), any());
+    }
+
+    @Test void fhirR4ValidationErrorIsBlocking() throws Exception {
+        var mapping = inject("fhirClient", IFhirMappingClient.class);
+        when(mapping.validateBundle(anyString())).thenReturn(mappingValidation("ERROR"));
+        var ex = assertThrows(ValidationException.class, () -> fhirR4(ActivityEnum.VALIDATION));
+        assertEquals(RestExecutionResultEnum.FHIR_VALIDATOR_ERROR.getType(), ex.getError().getType());
+        assertTrue(ex.getError().getDetail().contains("TRAVERSABILITY - ERROR: diagnostic"));
+        verifyNoInteractions(facade, kafka);
+    }
+
+    @Test void fhirR4ValidationTechnicalFailureIsBlocking() throws Exception {
+        var mapping = inject("fhirClient", IFhirMappingClient.class);
+        var failed = new TransformResDTO();
+        failed.setErrorMessage("unparsable bundle");
+        when(mapping.validateBundle(anyString())).thenReturn(failed);
+        var ex = assertThrows(ValidationException.class, () -> fhirR4(ActivityEnum.VALIDATION));
+        assertEquals("unparsable bundle", ex.getError().getDetail());
+        verifyNoInteractions(facade, kafka);
     }
 }

@@ -129,4 +129,28 @@ public class FhirMappingClient implements IFhirMappingClient {
         }
         return out;
     }
+
+	@Override
+	public TransformResDTO validateBundle(final String bundleJson) {
+		log.debug("Fhir Mapping Client - Calling Fhir Mapping to execute validation of JSON Fhir");
+		UriComponentsBuilder urlBuilder = UriComponentsBuilder.fromUriString(msUrlCFG.getFhirMappingEngineHost() + "/v1/documents/validate");
+		List<String> validations = flowsCFG.getFhirValidationFlowValidations();
+		if (validations != null && !validations.isEmpty()) {
+			urlBuilder.queryParam("validations", validations);
+		}
+
+		HttpHeaders headers = new HttpHeaders();
+		headers.setContentType(MediaType.APPLICATION_JSON);
+		HttpEntity<String> entity = new HttpEntity<>(bundleJson, headers);
+		try {
+			return restTemplate.postForObject(urlBuilder.build().toUri(), entity, TransformResDTO.class);
+		} catch (ResourceAccessException cex) {
+			log.error("Connect error while call fhir mapping validation ep :", cex);
+			throw new ConnectionRefusedException(msUrlCFG.getFhirMappingEngineHost(), "Connection refused");
+		} catch (Exception ex) {
+			log.error("Error while validating bundle with fhir mapping engine :", ex);
+			throw new BusinessException("Error while validating bundle with fhir mapping engine :", ex);
+		}
+	}
+
 }

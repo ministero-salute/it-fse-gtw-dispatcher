@@ -134,6 +134,29 @@ public class ValidationCTL extends AbstractCTL implements IValidationCTL {
 	@Override
 	public ResponseEntity<ValidationResDTO> fhirValidate(ValidationFHIRReqDTO requestBody, MultipartFile file,
 			HttpServletRequest request) {
+		return executeFhirValidation(file, request, this::fhirValidate);
+	}
+
+	@Override
+	public ResponseEntity<ValidationResDTO> fhirR4Validate(ValidationFHIRReqDTO requestBody, MultipartFile file,
+			HttpServletRequest request) {
+		return executeFhirValidation(file, request, this::fhirMappingValidate);
+	}
+
+	/**
+	 * Strategia di validazione del bundle FHIR: (fhir, activity, workflowInstanceId, issuer) -> warning.
+	 */
+	@FunctionalInterface
+	private interface FhirBundleValidator {
+		String validate(String fhir, ActivityEnum activity, String workflowInstanceId, String issuer);
+	}
+
+	/**
+	 * Flusso comune di validazione FHIR Diretto (JWT, estrazione bundle, Kafka, log di controllo, hash),
+	 * parametrizzato sul motore di validazione del bundle.
+	 */
+	private ResponseEntity<ValidationResDTO> executeFhirValidation(MultipartFile file, HttpServletRequest request,
+			FhirBundleValidator bundleValidator) {
 		final Date startDateOperation = new Date();
 		LogTraceInfoDTO traceInfoDTO = getLogTraceInfo();
 
@@ -155,10 +178,8 @@ public class ValidationCTL extends AbstractCTL implements IValidationCTL {
 			validateJWTFhirDiretto(jwtPayloadToken, directFhirDTO.getFhir());
 
 			String issuer = jwtPayloadToken.getIss();
-			String result = fhirValidate(directFhirDTO.getFhir(), jsonObj.getActivity(), workflowInstanceId, issuer);
-			if (!StringUtility.isNullOrEmpty(result)) {
-				warning += result;
-			}
+			String result = bundleValidator.validate(directFhirDTO.getFhir(), jsonObj.getActivity(), workflowInstanceId, issuer);
+			warning = StringUtility.mergeWarnings(warning, result);
 
 			String message = null;
 			if (jsonObj.getActivity().equals(ActivityEnum.VERIFICA)) {

@@ -96,11 +96,12 @@ class FhirResourcesIsolationTest {
         when(client.addDocumentReferenceToBundle(any())).thenReturn(new TransformResDTO(null, new Document("resourceType", "Bundle")));
         var result = service.createFhirResourcesFromBundle(BUNDLE, "APR", request(), 12, "hash", "080", "institution", "sha1");
         var entry = json.readTree(result.getDocumentEntryJson());
-        assertEquals("RSSMRA22A01A399Z", entry.path("patientId").asText());
+        assertEquals("RSSMRA22A01A399Z^^^&2.16.840.1.113883.2.9.4.3.2&ISO", entry.path("patientId").asText());
         assertEquals("Clinical report", entry.path("title").asText());
-        assertEquals("AUTHOR^^^^^^^^&urn:author&ISO", entry.path("author").asText());
+        assertEquals("AUTHOR^^^^^^^^&2.16.840.1.113883.2.9.4.3.2&ISO", entry.path("author").asText());
         assertEquals("11502-2", entry.path("typeCode").asText());
-        assertEquals("Encounter/1", entry.path("referenceIdList").get(0).asText());
+        // I riferimenti interni al Bundle (Encounter/1) non sono identificativi validi per INI
+        assertTrue(entry.path("referenceIdList").isMissingNode() || entry.path("referenceIdList").isNull() || entry.path("referenceIdList").isEmpty());
         verify(client).addDocumentReferenceToBundle(argThat(r -> BUNDLE.equals(r.getBundleJson())));
         verify(client, never()).callConvertCdaInBundle(any());
         assertTrue(result.getBundleJson().contains("Bundle"));

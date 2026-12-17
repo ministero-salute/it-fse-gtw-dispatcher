@@ -29,6 +29,13 @@ public class FlowsCFG {
 	private List<String> publicationFlowValidations;
 
 	/**
+	 * Validazioni da richiedere al fhir-mapping-engine nel flusso di validazione FHIR Diretto
+	 * (endpoint /v1/documents/validate). Default: NORMATIVE_R4_IG (profili IG italiana) e TRAVERSABILITY.
+	 */
+	@Value("${flows.fhir-validation.validations:NORMATIVE_R4_IG,TRAVERSABILITY}")
+	private List<String> fhirValidationFlowValidations;
+
+	/**
 	 * Attiva la logica di pruning
 	 * Unico per entrambi i flussi: propagato a gtw-validator e a fhir-mapping-engine.
 	 */

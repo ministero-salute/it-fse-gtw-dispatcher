@@ -8,6 +8,8 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.jsoup.Jsoup;
@@ -17,6 +19,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -60,6 +64,15 @@ public class FhirSRV implements IFhirSRV {
     private static final String URN_OID_PREFIX = "urn:oid:";
     private static final String CX_PATIENT_SEPARATOR = "^^^&";
     private static final String REFERENCE_ID_LIST_SUFFIX = "&ISO^urn:ihe:iti:xds:2013:order";
+    private static final String OID_NRE = "2.16.840.1.113883.2.9.4.3.9";
+    private static final String OID_NRE_REFERENCE = "2.16.840.1.113883.2.9.4.3.8";
+    private static final Pattern OID_PATTERN = Pattern.compile("^[0-2](\\.(0|[1-9]\\d*))+$");
+    private static final Map<String, String> FHIR_SYSTEM_TO_OID = Map.of(
+            "http://hl7.it/fhir/itcore/CodeSystem/cs-codicefiscale", Constants.OIDS.OID_MEF,
+            "http://hl7.it/sid/codiceFiscale", Constants.OIDS.OID_MEF);
+    private static final Set<String> FHIR_NRE_SYSTEMS = Set.of(
+            URN_OID_PREFIX + OID_NRE, OID_NRE, "http://hl7.it/sid/nre");
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Autowired private FhirMappingClient client;
     @Autowired private IConfigSRV configSrv;
@@ -317,10 +330,7 @@ public class FhirSRV implements IFhirSRV {
         if (cf.contains(CX_PATIENT_SEPARATOR)) {
             return cf;
         }
-        String oid = stripUrnOid(FhirUtility.extractValue(bundleJson, "Patient", "identifier[0].system"));
-        if (StringUtility.isNullOrEmpty(oid)) {
-            oid = Constants.OIDS.OID_MEF;
-        }
+        String oid = toAssigningAuthorityOid(FhirUtility.extractValue(bundleJson, "Patient", "identifier[0].system"));
         return cf + CX_PATIENT_SEPARATOR + oid + "&ISO";
     }
 
@@ -329,6 +339,28 @@ public class FhirSRV implements IFhirSRV {
             return system.substring(URN_OID_PREFIX.length());
         }
         return system;
+    }
+
+    /**
+     * Converte il system di un identifier FHIR nell'OID richiesto da INI come assigning authority del CX.
+     * I profili IT-core usano URI (es. http://hl7.it/fhir/itcore/CodeSystem/cs-codicefiscale) che INI non accetta:
+     * vengono ricondotti all'OID corrispondente; in assenza di system o con URI non mappati si usa l'OID MEF.
+     */
+    static String toAssigningAuthorityOid(final String system) {
+        String candidate = stripUrnOid(system);
+        if (StringUtility.isNullOrEmpty(candidate)) {
+            return Constants.OIDS.OID_MEF;
+        }
+        candidate = candidate.trim();
+        if (OID_PATTERN.matcher(candidate).matches()) {
+            return candidate;
+        }
+        String mapped = FHIR_SYSTEM_TO_OID.get(candidate);
+        if (mapped == null) {
+            log.warn("System identifier FHIR '{}' non mappato su un OID: utilizzo OID MEF", candidate);
+            return Constants.OIDS.OID_MEF;
+        }
+        return mapped;
     }
 
     private static AuthorSlotDTO buildAuthorSlotDTO(final String authorInstitution,
@@ -356,11 +388,23 @@ public class FhirSRV implements IFhirSRV {
         author.setAuthorInstitution(authorInstitution);
 
         try {
-            String cfAuthor = FhirUtility.extractValue(fhirBundleJson, "Practitioner", "identifier[0].value");
-            String rootAuthor = FhirUtility.extractValue(fhirBundleJson, "Practitioner", "identifier[0].system");
+            String cfAuthor = null;
+            String rootAuthor = null;
 
-            if (!StringUtility.isNullOrEmpty(cfAuthor) && !StringUtility.isNullOrEmpty(rootAuthor)) {
-                author.setAuthor(cfAuthor + "^^^^^^^^&" + stripUrnOid(rootAuthor) + "&ISO");
+            // L'autore è il Practitioner referenziato da Composition.author (eventualmente tramite PractitionerRole)
+            JsonNode practitioner = resolveCompositionAuthor(fhirBundleJson);
+            if (practitioner != null) {
+                JsonNode identifier = practitioner.path("identifier").path(0);
+                cfAuthor = textOrNull(identifier.path("value"));
+                rootAuthor = textOrNull(identifier.path("system"));
+            }
+            if (StringUtility.isNullOrEmpty(cfAuthor)) {
+                cfAuthor = FhirUtility.extractValue(fhirBundleJson, "Practitioner", "identifier[0].value");
+                rootAuthor = FhirUtility.extractValue(fhirBundleJson, "Practitioner", "identifier[0].system");
+            }
+
+            if (!StringUtility.isNullOrEmpty(cfAuthor)) {
+                author.setAuthor(cfAuthor + "^^^^^^^^&" + toAssigningAuthorityOid(rootAuthor) + "&ISO");
             }
 
         } catch (Exception ex) {
@@ -368,6 +412,78 @@ public class FhirSRV implements IFhirSRV {
         }
 
         return author;
+    }
+
+    private static JsonNode resolveCompositionAuthor(final String bundleJson) throws IOException {
+        JsonNode entries = MAPPER.readTree(bundleJson).path("entry");
+        if (!entries.isArray()) {
+            return null;
+        }
+        JsonNode composition = null;
+        for (JsonNode e : entries) {
+            if ("Composition".equals(e.path("resource").path("resourceType").asText())) {
+                composition = e.path("resource");
+                break;
+            }
+        }
+        if (composition == null) {
+            return null;
+        }
+        JsonNode target = findReferenced(entries, textOrNull(composition.path("author").path(0).path("reference")));
+        if (target != null && "PractitionerRole".equals(target.path("resourceType").asText())) {
+            target = findReferenced(entries, textOrNull(target.path("practitioner").path("reference")));
+        }
+        return target != null && "Practitioner".equals(target.path("resourceType").asText()) ? target : null;
+    }
+
+    private static JsonNode findReferenced(final JsonNode entries, final String reference) {
+        if (StringUtility.isNullOrEmpty(reference)) {
+            return null;
+        }
+        for (JsonNode e : entries) {
+            JsonNode r = e.path("resource");
+            String relative = r.path("resourceType").asText() + "/" + r.path("id").asText();
+            if (reference.equals(textOrNull(e.path("fullUrl"))) || reference.equals(relative) || reference.endsWith("/" + relative)) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    private static List<String> buildReferenceIdListFromFhir(final String bundleJson) {
+        List<String> out = new ArrayList<>();
+        try {
+            JsonNode entries = MAPPER.readTree(bundleJson).path("entry");
+            if (!entries.isArray()) {
+                return out;
+            }
+            for (JsonNode e : entries) {
+                JsonNode r = e.path("resource");
+                if (!"ServiceRequest".equals(r.path("resourceType").asText())) {
+                    continue;
+                }
+                List<JsonNode> ids = new ArrayList<>();
+                ids.add(r.path("requisition"));
+                r.path("identifier").forEach(ids::add);
+                for (JsonNode id : ids) {
+                    String system = textOrNull(id.path("system"));
+                    String value = textOrNull(id.path("value"));
+                    if (system != null && value != null && FHIR_NRE_SYSTEMS.contains(system.trim())) {
+                        String ref = value.trim() + CX_PATIENT_SEPARATOR + OID_NRE_REFERENCE + REFERENCE_ID_LIST_SUFFIX;
+                        if (!out.contains(ref)) {
+                            out.add(ref);
+                        }
+                    }
+                }
+            }
+        } catch (IOException ex) {
+            log.warn("Impossibile estrarre referenceIdList dal Bundle FHIR: {}", ex.getMessage());
+        }
+        return out;
+    }
+
+    private static String textOrNull(final JsonNode node) {
+        return node == null || node.isMissingNode() || node.isNull() || node.asText().isBlank() ? null : node.asText();
     }
 
     private Map<DocumentMetadataKeyEnum, Object> extractMetadataFromCda(final org.jsoup.nodes.Document docCDA) {
@@ -461,7 +577,9 @@ public class FhirSRV implements IFhirSRV {
                 metadata.put(DocumentMetadataKeyEnum.CREATION_TIME, DateUtility.convertDateCda(creationTime));
             }
 
-            List<String> referenceIds = FhirUtility.extractValues(bundleJson, "Composition", "encounter.reference");
+            // referenceIdList: solo NRE della prescrizione (ServiceRequest.requisition/identifier con system NRE),
+            // nel formato CX richiesto dall'Affinity Domain; i riferimenti interni al Bundle non sono validi per INI.
+            List<String> referenceIds = buildReferenceIdListFromFhir(bundleJson);
             if (!referenceIds.isEmpty()) {
                 metadata.put(DocumentMetadataKeyEnum.REFERENCE_ID_LIST, referenceIds);
             }

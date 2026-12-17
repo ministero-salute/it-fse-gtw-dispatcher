@@ -28,6 +28,7 @@ import java.text.SimpleDateFormat;
 import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -87,6 +88,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.GetMergedMetadatiDT
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.IniTraceResponseDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.LogTraceInfoDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.ResponseWifDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.FhirValidationDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.TransformResDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.ActivityEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.DescriptionEnum;
@@ -1097,6 +1099,55 @@ public abstract class AbstractCTL {
 			}
 		}
 		
+		if (ActivityEnum.VALIDATION.equals(activity)) {
+			final String hashedFHIR = StringUtility.encodeSHA256B64(fhir);
+			cdaFacadeSRV.create(hashedFHIR, workflowInstanceId, null, null);
+		}
+		return errorDetail;
+	}
+
+	/**
+	 * Valida il bundle FHIR Diretto tramite il fhir-mapping-engine (NORMATIVE_R4_IG e TRAVERSABILITY),
+	 * invece del fhir-validator. Stessa semantica di {@link #fhirValidate}: issue ERROR/FATAL bloccanti,
+	 * WARNING restituiti come warning, hash persistito solo per activity VALIDATION.
+	 */
+	protected String fhirMappingValidate(final String fhir, final ActivityEnum activity, final String workflowInstanceId, final String issuer) {
+		final RestExecutionResultEnum result = RestExecutionResultEnum.FHIR_VALIDATOR_ERROR;
+		final TransformResDTO res = fhirClient.validateBundle(fhir);
+
+		String technicalError = null;
+		if (res == null) {
+			technicalError = "Empty response from fhir mapping engine";
+		} else if (!StringUtility.isNullOrEmpty(res.getErrorMessage())) {
+			technicalError = res.getErrorMessage();
+		} else if (res.getValidationResponse() == null || res.getValidationResponse().getResults() == null) {
+			technicalError = "Fhir mapping engine response is missing the validation results";
+		}
+		if (technicalError != null) {
+			log.error("FHIR mapping validation failed: {}", technicalError);
+			throw new ValidationException(ErrorResponseDTO.builder()
+					.type(result.getType()).title(result.getTitle())
+					.instance("/validation/error").detail(technicalError).build());
+		}
+
+		final List<String> details = new ArrayList<>();
+		boolean hasError = false;
+		for (FhirValidationDTO.ValidationResultDTO validationResult : res.getValidationResponse().getResults()) {
+			hasError |= !validationResult.isValid();
+			if (!CollectionUtils.isEmpty(validationResult.getIssues())) {
+				for (FhirValidationDTO.ValidationIssueDTO issue : validationResult.getIssues()) {
+					details.add(validationResult.getType() + " - " + issue.getSeverity() + ": " + issue.getMessage());
+				}
+			}
+		}
+		final String errorDetail = String.join(",", details);
+
+		if (hasError) {
+			throw new ValidationException(ErrorResponseDTO.builder()
+					.type(result.getType()).title(result.getTitle())
+					.instance("/validation/error").detail(errorDetail).build());
+		}
+
 		if (ActivityEnum.VALIDATION.equals(activity)) {
 			final String hashedFHIR = StringUtility.encodeSHA256B64(fhir);
 			cdaFacadeSRV.create(hashedFHIR, workflowInstanceId, null, null);

@@ -23,4 +23,13 @@ public interface IFhirMappingClient {
 	TransformResDTO updateDocumentReferenceClient(UpdateDocumentReferenceRequestDTO updateDto);
     TransformResDTO addDocumentReferenceToBundle(FhirDocumentDTO fhirDocumentDTO);
     TransformResDTO callConvertDocumentInTransaction(FhirDocumentDTO documentDTO);
+
+	/**
+	 * Valida un Bundle FHIR json tramite l'endpoint di sola validazione del fhir-mapping-engine
+	 * (POST /v1/documents/validate), senza trasformazione CDA.
+	 *
+	 * @param bundleJson	bundle FHIR in formato json
+	 * @return				esito delle validazioni (validationResponse) o errorMessage
+	 */
+	TransformResDTO validateBundle(String bundleJson);
 }
