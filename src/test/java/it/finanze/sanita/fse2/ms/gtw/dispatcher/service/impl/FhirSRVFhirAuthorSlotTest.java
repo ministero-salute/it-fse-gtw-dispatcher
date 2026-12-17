@@ -47,6 +47,17 @@ class FhirSRVFhirAuthorSlotTest {
 	}
 
 	@Test
+	void practitionerRoleWithoutIdentifierUsesLinkedPractitioner() throws Exception {
+		// Shape produced by the CDA transformation: PractitionerRole without identifier, CF on the Practitioner
+		String role = entry("https://example/PractitionerRole/r1", "{\"resourceType\":\"PractitionerRole\",\"id\":\"r1\","
+				+ "\"practitioner\":{\"reference\":\"https://example/Practitioner/p1\"}}");
+		String practitioner = entry("https://example/Practitioner/p1", "{\"resourceType\":\"Practitioner\",\"id\":\"p1\","
+				+ "\"identifier\":[{\"system\":\"urn:oid:2.16.840.1.113883.2.9.4.3.2\",\"value\":\"PROVAX00X00X000Y\"}]}");
+		assertEquals("PROVAX00X00X000Y^^^^^^^^&2.16.840.1.113883.2.9.4.3.2&ISO",
+				build(bundle("https://example/PractitionerRole/r1", role, practitioner)).getAuthor());
+	}
+
+	@Test
 	void prefersFiscalCodeOverOtherOidIdentifiers() throws Exception {
 		String author = entry("urn:uuid:p1", "{\"resourceType\":\"Practitioner\",\"identifier\":["
 				+ "{\"system\":\"urn:oid:1.2.3\",\"value\":\"ANA-1\"},"

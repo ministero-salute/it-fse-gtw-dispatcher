@@ -85,11 +85,18 @@ class ValidationWorkflowIsolationTest {
         var response = new ValidationFhirResponseDTO();
         response.setIssues(List.of());
         when(client.validate(anyString(), anyString())).thenReturn(response);
+        // The isolation bundle declares no managed IG profile, so it is routed to the R4 validation.
+        var mapping = inject("fhirClient", IFhirMappingClient.class);
+        var r4 = new it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.FhirValidationDTO();
+        r4.setResults(List.of());
+        when(mapping.validateBundleR4(any())).thenReturn(r4);
         request.addParameter("requestBody", "{\"activity\":\"" + activity + "\",\"mode\":\"RESOURCE\"}");
         var pdf = DocumentUtilitiesIsolationTest.pdf(FhirResourcesIsolationTest.BUNDLE.replace("\n", ""));
         var result = controller.fhirValidate(new ValidationFHIRReqDTO(), new MockMultipartFile("file", "bundle.pdf", "application/pdf", pdf), request);
         assertEquals(200, result.getStatusCode().value());
         assertEquals("issuer", request.getAttribute("JWT_ISSUER"));
+        verify(mapping).validateBundleR4(any());
+        verify(client, never()).validate(anyString(), anyString());
         verify(facade, times(activity == ActivityEnum.VALIDATION ? 1 : 0)).create(anyString(), anyString(), isNull(), isNull());
         verify(kafka, times(activity == ActivityEnum.VERIFICA ? 0 : 1)).sendValidationStatus(anyString(), anyString(), eq(EventStatusEnum.SUCCESS), isNull(), any());
     }

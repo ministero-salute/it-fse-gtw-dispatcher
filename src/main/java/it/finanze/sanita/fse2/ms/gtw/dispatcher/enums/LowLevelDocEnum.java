@@ -126,6 +126,14 @@ public enum LowLevelDocEnum {
 		return TYPE_CODE_MAP.get(typeCode.trim());
 	}
 
+	/**
+	 * True when the profile is one of the IG profiles managed by the gateway (FHIR_PROFILE_MAP), i.e. the
+	 * bundle must be validated by the fhir-validator against the corresponding Implementation Guide.
+	 */
+	public static boolean isManagedFhirProfile(String profile) {
+		return fromFhirProfile(profile) != null;
+	}
+
 	public static LowLevelDocEnum fromFhirProfile(String profile) {
 		if (profile == null || profile.isBlank()) {
 			return null;

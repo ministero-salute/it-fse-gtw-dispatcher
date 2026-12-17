@@ -362,6 +362,15 @@ public class FhirSRV implements IFhirSRV {
             if (authorResource != null) {
                 boolean isOrganization = "Organization".equals(authorResource.path("resourceType").asText(null));
                 authorPerson = toXcn(authorResource.path("identifier"), isOrganization);
+                if (authorPerson == null && "PractitionerRole".equals(authorResource.path("resourceType").asText(null))) {
+                    // A PractitionerRole usually carries no person identifier: use the linked Practitioner
+                    // (e.g. bundles produced by the CDA transformation)
+                    JsonNode practitioner = FhirUtility.resolveReference(bundleJson,
+                            authorResource.path("practitioner").path("reference").asText(null));
+                    if (practitioner != null) {
+                        authorPerson = toXcn(practitioner.path("identifier"), false);
+                    }
+                }
             }
             if (authorPerson == null && author.has("identifier")) {
                 // Author expressed only by identifier (no resolvable reference): the target type is unknown,

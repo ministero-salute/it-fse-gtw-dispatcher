@@ -25,6 +25,12 @@ import static it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.CdaUtility.isVali
 
 import java.io.IOException;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.IssueDto;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.FhirDocumentDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.FhirValidationDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.LowLevelDocEnum;
 import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
@@ -1076,7 +1082,11 @@ public abstract class AbstractCTL {
 
 	protected String fhirValidate(final String fhir, final ActivityEnum activity, final String workflowInstanceId, final String issuer) {
 		String errorDetail = "";
-		final ValidationFhirResponseDTO rawValRes = fhirValidatorClient.validate(fhir, workflowInstanceId);
+		// IG-based bundles (a managed meta.profile) are validated by the fhir-validator against the IG;
+		// plain R4 bundles by the fhir-mapping-engine (normative R4 + traversability)
+		final ValidationFhirResponseDTO rawValRes = isIgBasedBundle(fhir)
+				? fhirValidatorClient.validate(fhir, workflowInstanceId)
+				: toValidationFhirResponse(fhirClient.validateBundleR4(new FhirDocumentDTO(fhir, null)));
 
 		
 		if (!rawValRes.getIssues().isEmpty()) {
@@ -1102,6 +1112,45 @@ public abstract class AbstractCTL {
 			cdaFacadeSRV.create(hashedFHIR, workflowInstanceId, null, null);
 		}
 		return errorDetail;
+	}
+
+	/**
+	 * A bundle is IG-based when the Bundle or the Composition declares a meta.profile managed by the gateway.
+	 */
+	protected static boolean isIgBasedBundle(final String fhir) {
+		List<String> profiles = new ArrayList<>(FhirUtility.extractValues(fhir, "Bundle", "meta.profile"));
+		profiles.addAll(FhirUtility.extractValues(fhir, "Composition", "meta.profile"));
+		return profiles.stream().anyMatch(LowLevelDocEnum::isManagedFhirProfile);
+	}
+
+	/**
+	 * Maps the fhir-mapping-engine validation results onto the issue list used for the fhir-validator response,
+	 * so that both validators are handled by the same severity rules.
+	 */
+	protected static ValidationFhirResponseDTO toValidationFhirResponse(final FhirValidationDTO validation) {
+		List<IssueDto> issues = new ArrayList<>();
+		if (validation != null && validation.getResults() != null) {
+			for (FhirValidationDTO.ValidationResultDTO result : validation.getResults()) {
+				if (result.getIssues() == null) {
+					continue;
+				}
+				for (FhirValidationDTO.ValidationIssueDTO issue : result.getIssues()) {
+					IssueSeverityEnum severity = Arrays.stream(IssueSeverityEnum.values())
+							.filter(s -> s.name().equalsIgnoreCase(issue.getSeverity()))
+							.findFirst().orElse(IssueSeverityEnum.ERROR);
+					String path = issue.getPaths() == null ? null : String.join(",", issue.getPaths());
+					String detail = "[" + result.getType() + "] " + issue.getMessage() + (path == null ? "" : " (" + path + ")");
+					IssueDto dto = new IssueDto();
+					dto.setSeverity(severity);
+					dto.setPath(path);
+					dto.setDetail(detail);
+					issues.add(dto);
+				}
+			}
+		}
+		ValidationFhirResponseDTO out = new ValidationFhirResponseDTO();
+		out.setIssues(issues);
+		return out;
 	}
 
 	protected ValidationFHIRReqDTO getAndValidateValidationFhirReq(final String jsonREQ) {

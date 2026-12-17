@@ -32,6 +32,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.config.FlowsCFG;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.config.MicroservicesURLCFG;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.FhirResourceDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.UpdateDocumentReferenceRequestDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.FhirValidationDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.TransformResDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ConnectionRefusedException;
 import lombok.extern.slf4j.Slf4j;
@@ -126,6 +127,28 @@ public class FhirMappingClient implements IFhirMappingClient {
         } catch(Exception ex){
             log.error("Error while convert cda in bundle :",ex);
       throw new BusinessException("Error while convert cda in bundle :", ex);
+        }
+        return out;
+    }
+
+    @Override
+    public FhirValidationDTO validateBundleR4(FhirDocumentDTO documentDTO) {
+        FhirValidationDTO out = null;
+        log.debug("Fhir Mapping Client - Calling Fhir Mapping to validate bundle (normative R4 + traversability)");
+        String url = UriComponentsBuilder.fromUriString(msUrlCFG.getFhirMappingEngineHost() + "/v1/documents/validate")
+                .queryParam("validations", "NORMATIVE_R4", "TRAVERSABILITY")
+                .build().toUriString();
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Content-Type", "application/json");
+        HttpEntity<FhirDocumentDTO> entity = new HttpEntity<>(documentDTO, headers);
+        try {
+            out = restTemplate.postForObject(url, entity, FhirValidationDTO.class);
+        } catch(ResourceAccessException cex) {
+            log.error("Connect error while call bundle validation :",cex);
+            throw new ConnectionRefusedException(msUrlCFG.getFhirMappingEngineHost(),"Connection refused");
+        } catch(Exception ex){
+            log.error("Error while validating bundle :",ex);
+            throw new BusinessException("Error while validating bundle :", ex);
         }
         return out;
     }
