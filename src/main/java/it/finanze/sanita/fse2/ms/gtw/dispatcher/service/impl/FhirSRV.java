@@ -31,14 +31,18 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.FhirDocumentDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.FhirResourceDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.ResourceDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.SubmissionSetEntryDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreateReplaceMetadataDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.ErrorResponseDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.FhirValidationDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.FhirValidationDTO.ValidationIssueDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.TransformResDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.AttivitaClinicaEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.ConfidentialityCodeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.DocumentMetadataKeyEnum;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.ErrorInstanceEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.LowLevelDocEnum;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.RestExecutionResultEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.BusinessException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ValidationException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IConfigSRV;
@@ -73,16 +77,17 @@ public class FhirSRV implements IFhirSRV {
             final Integer size, final String hash, String transformId, String engineId, String organizationId, final String authorInstitution, String sha1,
             final String personId) {
 
-        return createBaseResource(cda, authorRole, requestBody, size, hash, transformId, engineId, organizationId, authorInstitution, sha1, true, personId);
+        return createBaseResource(cda, authorRole, requestBody, size, hash, transformId, engineId, organizationId, authorInstitution, sha1, true, personId, null);
     }
 
     @Override
-    public ResourceDTO createFhirResourcesFromBundle(final String fhirBundleJson, String authorRole, final PublicationCreateReplaceMetadataDTO requestBody,
+    public ResourceDTO createFhirResourcesFromBundle(final String fhirBundleJson, String authorRole, final FhirPublicationReqDTO requestBody,
             final Integer size, final String hash, String organizationId, final String authorInstitution, String sha1,
             final String personId) {
 
-        return createBaseResource(fhirBundleJson, authorRole, requestBody, size, hash, "", "", organizationId, authorInstitution, sha1, false, personId);
+        return createBaseResource(fhirBundleJson, authorRole, requestBody.toLegacy(), size, hash, "", "", organizationId, authorInstitution, sha1, false, personId, requestBody);
     }
+
     @Override
     public ResourceDTO convertDocumentToTransaction(String bundleJson) throws IOException {
         log.debug("FhirMappingService - Reading FHIR bundle");
@@ -107,9 +112,10 @@ public class FhirSRV implements IFhirSRV {
 
     private ResourceDTO createBaseResource(final String inputData, String authorRole, final PublicationCreateReplaceMetadataDTO requestBody,
             final Integer size, final String hash, String transformId, String engineId, String organizationId, final String authorInstitution, String sha1, boolean isCdaInput,
-            final String personId) {
+            final String personId, final FhirPublicationReqDTO fhirBody) {
 
         final ResourceDTO output = new ResourceDTO();
+        final List<String> metadataWarnings = new ArrayList<>();
 
         try {
             final String encodedInput = Base64.getEncoder().encodeToString(inputData.getBytes());
@@ -119,6 +125,11 @@ public class FhirSRV implements IFhirSRV {
             // idea, copia estrazione metadata, che suppongo contenga tutto, poi ua i build entries
             AuthorSlotDTO authorSlot = buildAuthorSlot(authorInstitution, authorRole, inputData, isCdaInput);
             Map<DocumentMetadataKeyEnum, Object> metadata = extractMetadata(inputData, isCdaInput);
+
+            if (!isCdaInput) {
+                // Metadata that R4 does not guarantee: bundle first, request body as fallback, otherwise reject
+                resolveBodyBackedMetadata(metadata, authorSlot, fhirBody, metadataWarnings);
+            }
 
             if (isCdaInput) {
                 metadata.put(DocumentMetadataKeyEnum.RAW_CDA, inputData);
@@ -163,6 +174,9 @@ public class FhirSRV implements IFhirSRV {
             } else if (!isCdaInput) {
                 TransformResDTO resDTO = client.addDocumentReferenceToBundle(new FhirDocumentDTO(inputData, docRef));
                 output.setBundleJson(StringUtility.toJSON(resDTO.getJson()));
+                if (!metadataWarnings.isEmpty()) {
+                    output.setWarning(String.join(", ", metadataWarnings));
+                }
             }
 
         } catch (ValidationException e) {
@@ -241,6 +255,95 @@ public class FhirSRV implements IFhirSRV {
 		
 
         return documentReferenceDTO;
+    }
+
+    /**
+     * Resolves metadata for a direct FHIR document. These are the
+     * INI metadata that neither R4 nor the JWT guarantee, so for each of them:
+     * <ol>
+     *   <li>a usable value in the bundle wins;</li>
+     *   <li>otherwise the optional request body field is used;</li>
+     *   <li>if both are missing, confidentialityCode and authorPerson are rejected synchronously (instead of
+     *       leaving INI to reject the document asynchronously), while referenceIdList is simply not sent, since
+     *       the gateway cannot know whether the report comes from a dematerialized prescription.</li>
+     * </ol>
+     * When bundle and body are both valued but differ, the bundle prevails and a warning is returned.
+     */
+    private void resolveBodyBackedMetadata(final Map<DocumentMetadataKeyEnum, Object> metadata, final AuthorSlotDTO authorSlot,
+            final FhirPublicationReqDTO body, final List<String> warnings) {
+
+        // confidentialityCode
+        final ConfidentialityCodeEnum fromBundle = ConfidentialityCodeEnum.fromCode((String) metadata.get(DocumentMetadataKeyEnum.CONFIDENTIALITY_CODE));
+        final ConfidentialityCodeEnum fromBody = body != null ? ConfidentialityCodeEnum.fromCode(body.getConfidentialityCode()) : null;
+        final ConfidentialityCodeEnum confidentiality = fromBundle != null ? fromBundle : fromBody;
+        if (confidentiality == null) {
+            throw missingMandatory("Il campo confidentialityCode deve essere valorizzato: Composition.confidentiality è assente o non è uno dei valori N, R, V e non è presente nella request body.");
+        }
+        if (fromBundle != null && fromBody != null && fromBundle != fromBody) {
+            warnings.add("confidentialityCode: usato il valore del bundle (" + fromBundle.getCode() + "), ignorato quello della request body (" + fromBody.getCode() + ")");
+        }
+        metadata.put(DocumentMetadataKeyEnum.CONFIDENTIALITY_CODE, confidentiality.getCode());
+        metadata.put(DocumentMetadataKeyEnum.CONFIDENTIALITY_DISPLAY, confidentiality.getDisplay());
+
+        // authorPerson
+        final String authorFromBody = body != null ? toXcnFromBodyAuthor(body.getAuthorPerson()) : null;
+        if (StringUtility.isNullOrEmpty(authorSlot.getAuthor())) {
+            if (authorFromBody == null) {
+                throw missingMandatory("Il campo authorPerson deve essere valorizzato: il bundle non permette di ricavare l'autore (Composition.author senza identifier con codice fiscale) e non è presente nella request body.");
+            }
+            authorSlot.setAuthor(authorFromBody);
+        } else if (authorFromBody != null && !authorFromBody.equals(authorSlot.getAuthor())) {
+            warnings.add("authorPerson: usato il valore del bundle, ignorato quello della request body");
+        }
+
+        // referenceIdList
+        @SuppressWarnings("unchecked")
+        final List<String> fromBundleIds = (List<String>) metadata.get(DocumentMetadataKeyEnum.REFERENCE_ID_LIST);
+        final List<String> fromBodyIds = body != null ? toReferenceIdList(body.getReferenceIdList()) : List.of();
+        if (CollectionUtils.isEmpty(fromBundleIds)) {
+            if (!fromBodyIds.isEmpty()) {
+                metadata.put(DocumentMetadataKeyEnum.REFERENCE_ID_LIST, fromBodyIds);
+            }
+        } else if (!fromBodyIds.isEmpty() && !new java.util.HashSet<>(fromBundleIds).equals(new java.util.HashSet<>(fromBodyIds))) {
+            warnings.add("referenceIdList: usato il valore del bundle, ignorato quello della request body");
+        }
+    }
+
+    /**
+     * Converts the body authorPerson into an XCN value. An 11-digit value is a VAT number (author that is an
+     * organization, P.IVA OID), anything else is a fiscal code (MEF OID), as {@link #toXcn} does for the bundle.
+     */
+    private static String toXcnFromBodyAuthor(final String authorPerson) {
+        if (StringUtility.isNullOrEmpty(authorPerson)) {
+            return null;
+        }
+        final String value = authorPerson.trim().toUpperCase();
+        final String root = value.matches("\\d{11}") ? Constants.OIDS.OID_PARTITA_IVA : Constants.OIDS.OID_MEF;
+        return value + "^^^^^^^^&" + root + "&ISO";
+    }
+
+    /** Converts the NRE values of the request body into referenceIdList entries, as done for the bundle. */
+    private static List<String> toReferenceIdList(final List<String> nre) {
+        final List<String> out = new ArrayList<>();
+        if (nre != null) {
+            for (String value : nre) {
+                if (!StringUtility.isNullOrEmpty(value)) {
+                    final String entry = value.trim() + "^^^&" + Constants.OIDS.OID_NRE_REFERENCE_ID + REFERENCE_ID_LIST_SUFFIX;
+                    if (!out.contains(entry)) {
+                        out.add(entry);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static ValidationException missingMandatory(final String detail) {
+        return new ValidationException(ErrorResponseDTO.builder()
+                .type(RestExecutionResultEnum.MANDATORY_ELEMENT_ERROR.getType())
+                .title(RestExecutionResultEnum.MANDATORY_ELEMENT_ERROR.getTitle())
+                .instance(ErrorInstanceEnum.MISSING_MANDATORY_ELEMENT.getInstance())
+                .detail(detail).build());
     }
 
     private FhirResourceDTO buildFhirResourceDTO(final DocumentReferenceDTO documentReferenceDTO, final String inputData, String transformId, String engineId) {

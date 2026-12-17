@@ -35,7 +35,7 @@ class FhirPublicationWorkflowIsolationTest {
     private IIssuerSRV issuer;
     private byte[] pdf;
     private MockHttpServletRequest request;
-    private PublicationCreationReqDTO metadata;
+    private FhirPublicationCreateReqDTO metadata;
     private ResourceDTO mapped;
 
     private <T> T inject(String name, Class<T> type) {
@@ -69,7 +69,7 @@ class FhirPublicationWorkflowIsolationTest {
         ReflectionTestUtils.setField(controller, "msCfg", new MicroservicesURLCFG());
         ReflectionTestUtils.setField(controller, "tracer", OpenTelemetry.noop().getTracer("isolation"));
         pdf = DocumentUtilitiesIsolationTest.pdf(FhirResourcesIsolationTest.BUNDLE.replace("\n", ""));
-        metadata = FhirResourcesIsolationTest.request();
+        metadata = FhirResourcesIsolationTest.fhirRequest();
         metadata.setDescriptions(null);
         metadata.setMode(InjectionModeEnum.RESOURCE);
         metadata.setWorkflowInstanceId("workflow");
@@ -107,7 +107,7 @@ class FhirPublicationWorkflowIsolationTest {
         verify(cda).consumeHash("hash");
         verify(invocation).insert(eq("workflow"), argThat(resource -> "document-entry".equals(resource.getDocumentEntryJson())
                 && "submission-entry".equals(resource.getSubmissionSetEntryJson()) && resource.getBundleJson().contains("transaction")), any());
-        verify(kafka).notifyChannel(eq(metadata.getIdentificativoDoc()), contains("\"edsPublished\":" + edsEnabled),
+        verify(kafka).notifyChannel(eq(metadata.getUniqueId()), contains("\"edsPublished\":" + edsEnabled),
                 eq(TipoDocAltoLivEnum.REF), eq(DestinationTypeEnum.INDEXER));
         verify(kafka).sendPublicationStatus(anyString(), eq("workflow"), eq(EventStatusEnum.SUCCESS), isNull(), any(), any(), eq("https://callback.test"));
     }
@@ -117,7 +117,7 @@ class FhirPublicationWorkflowIsolationTest {
         prior.setUuid("prior-uuid");
         prior.setEdsPublished("TRUE");
         when(ini.documentMetadata(any(), eq("workflow"))).thenReturn(prior);
-        var response = controller.replace("1.2.3^prior", new PublicationUpdateReqDTO(), file(), request);
+        var response = controller.replace("1.2.3^prior", new FhirPublicationReplaceReqDTO(), file(), request);
         assertEquals(200, response.getStatusCode().value());
         verify(invocation).replace(eq("workflow"), any(), any(), eq("prior-uuid"));
         verify(kafka).notifyChannel(eq("1.2.3^prior"), contains("REPLACE"), any(), eq(DestinationTypeEnum.INDEXER));
@@ -130,7 +130,7 @@ class FhirPublicationWorkflowIsolationTest {
         prior.setUuid(failure.equals("uuid") ? "" : "uuid");
         if (failure.equals("error")) prior.setErrorMessage("lookup failed");
         when(ini.documentMetadata(any(), any())).thenReturn(failure.equals("missing") ? null : prior);
-        assertThrows(IniException.class, () -> controller.replace("1.2.3^prior", new PublicationUpdateReqDTO(), file(), request));
+        assertThrows(IniException.class, () -> controller.replace("1.2.3^prior", new FhirPublicationReplaceReqDTO(), file(), request));
         verify(invocation, never()).replace(any(), any(), any(), any());
     }
 
@@ -143,7 +143,7 @@ class FhirPublicationWorkflowIsolationTest {
     }
 
     @Test void invalidReplacementIdentifierFailsBeforeMapping() {
-        assertThrows(ValidationException.class, () -> controller.replace("^", new PublicationUpdateReqDTO(), file(), request));
+        assertThrows(ValidationException.class, () -> controller.replace("^", new FhirPublicationReplaceReqDTO(), file(), request));
         verifyNoInteractions(mapping, invocation, ini);
     }
 

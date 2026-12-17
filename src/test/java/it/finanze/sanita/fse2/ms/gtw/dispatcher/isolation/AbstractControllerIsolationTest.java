@@ -62,6 +62,54 @@ class AbstractControllerIsolationTest extends AbstractCTL {
                 r -> r.setTipologiaStruttura(null), r -> r.setAdministrativeRequest(null));
     }
 
+    static Stream<Consumer<it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationCreateReqDTO>> missingFhirPublicationFields() {
+        return Stream.of(r -> r.setUniqueId(null), r -> r.setRepositoryUniqueId(null), r -> r.setClassCode(null),
+                r -> r.setPracticeSettingCode(null), r -> r.setContentTypeCode(null), r -> r.setSubmissionSetUniqueId(null),
+                r -> r.setHealthcareFacilityTypeCode(null), r -> r.setAdministrativeRequest(null));
+    }
+
+    @ParameterizedTest
+    @MethodSource("missingFhirPublicationFields")
+    void rejectsMissingFhirPublicationMetadata(Consumer<it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationCreateReqDTO> mutate) {
+        var request = FhirResourcesIsolationTest.fhirRequest();
+        mutate.accept(request);
+        String json = StringUtility.toJSONJackson(request);
+        assertTrue(assertThrows(ValidationException.class, () -> getAndValidateFhirPublicationReq(json, false))
+                .getError().getDetail().contains("deve essere valorizzato"));
+    }
+
+    @Test
+    void fhirPublicationAcceptsNewNamesAndRejectsLegacyOnes() {
+        var request = FhirResourcesIsolationTest.fhirRequest();
+        request.setDescriptions(null);
+        request.setConfidentialityCode("N");
+        request.setAuthorPerson("CTRMNN75E42H501H");
+        request.setReferenceIdList(java.util.List.of("1300A4000000248"));
+        var parsed = getAndValidateFhirPublicationReq(StringUtility.toJSONJackson(request), false);
+        assertEquals("1.2.3^document", parsed.getUniqueId());
+        assertEquals("1.2.3^document", parsed.toLegacy().getIdentificativoDoc());
+        assertEquals("N", parsed.getConfidentialityCode());
+        // a replace takes the uniqueId from the path, so the body may omit it
+        request.setUniqueId(null);
+        assertNull(getAndValidateFhirPublicationReq(StringUtility.toJSONJackson(request), true).getUniqueId());
+        // legacy names are not accepted by the direct FHIR flow
+        assertThrows(ValidationException.class, () -> getAndValidateFhirPublicationReq("{\"identificativoDoc\":\"x\"}", false));
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"{\"confidentialityCode\":\"X\"}", "{\"authorPerson\":\"NOTACF\"}", "{\"referenceIdList\":[\"12\"]}",
+            "{\"serviceStartTime\":\"notadate\"}", "{\"eventCodeList\":[\"NOPE\"]}"})
+    void rejectsMalformedFhirPublicationOptionalFields(String patch) throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var valid = FhirResourcesIsolationTest.fhirRequest();
+        valid.setDescriptions(null);
+        // the unpatched request must be accepted, so that each patch is rejected for its own field only
+        getAndValidateFhirPublicationReq(StringUtility.toJSONJackson(valid), false);
+        var node = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(StringUtility.toJSONJackson(valid));
+        node.setAll((com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(patch));
+        assertThrows(ValidationException.class, () -> getAndValidateFhirPublicationReq(mapper.writeValueAsString(node), false));
+    }
+
     @ParameterizedTest
     @MethodSource("missingPublicationFields")
     void rejectsMissingPublicationMetadata(Consumer<PublicationCreationReqDTO> mutate) {

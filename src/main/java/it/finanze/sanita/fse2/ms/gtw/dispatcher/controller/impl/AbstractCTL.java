@@ -77,6 +77,9 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.EdsMetadataUpdateReq
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.IniMetadataUpdateOscuramentoReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.IniMetadataUpdateReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.MergedMetadatiRequestDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationCreateReqDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationReplaceReqDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreateReplaceMetadataDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreateReplaceWiiDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreationReqDTO;
@@ -98,6 +101,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.ActivityEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.DescriptionEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.DirectFhirSourceEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.ErrorInstanceEnum;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.ConfidentialityCodeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventCodeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum;
@@ -129,6 +133,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.facade.ICdaFacadeSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.AffinityDomainUtility;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.FhirUtility;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.PDFUtility;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.CfUtility;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.StringUtility;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.validation.dto.ValidationResultDTO;
 import jakarta.annotation.Nullable;
@@ -265,6 +270,110 @@ public abstract class AbstractCTL {
 
         return out;
     }
+
+	/**
+	 * Parses and validates the request body of the direct FHIR publication, which uses the INI metadata names
+	 * (uniqueId, classCode, ...) instead of the Italian names of the CDA based flow.
+	 *
+	 * @param jsonREQ the {@code requestBody} multipart parameter
+	 * @param isReplace {@code true} for the replace, where the uniqueId comes from the path
+	 * @return the parsed request
+	 * @throws ValidationException if a mandatory element is missing or a value is malformed
+	 */
+	protected FhirPublicationReqDTO getAndValidateFhirPublicationReq(final String jsonREQ, final boolean isReplace) {
+
+		final FhirPublicationReqDTO out = isReplace
+				? StringUtility.fromJSONJackson(jsonREQ, FhirPublicationReplaceReqDTO.class)
+				: StringUtility.fromJSONJackson(jsonREQ, FhirPublicationCreateReqDTO.class);
+
+		RestExecutionResultEnum errorType = RestExecutionResultEnum.MANDATORY_ELEMENT_ERROR;
+		ErrorInstanceEnum errorInstance = ErrorInstanceEnum.MISSING_MANDATORY_ELEMENT;
+		String errorMsg = checkFhirPublicationMandatoryElements(out, isReplace);
+
+		if (errorMsg == null) {
+			errorType = RestExecutionResultEnum.FORMAT_ELEMENT_ERROR;
+			errorInstance = ErrorInstanceEnum.INVALID_DATE_FORMAT;
+			errorMsg = checkFormatDate(out.getServiceStartTime(), out.getServiceStopTime());
+		}
+		if (errorMsg == null) {
+			errorInstance = ErrorInstanceEnum.INVALID_FIELD_FORMAT;
+			errorMsg = checkFhirPublicationOptionalElements(out);
+		}
+
+		if (errorMsg != null) {
+			throw new ValidationException(ErrorResponseDTO.builder()
+				.type(errorType.getType())
+				.title(errorType.getTitle())
+				.instance(errorInstance.getInstance())
+				.detail(errorMsg).build());
+		}
+
+		return out;
+	}
+
+	protected String checkFhirPublicationMandatoryElements(final FhirPublicationReqDTO jsonObj, final boolean isReplace) {
+		String out = null;
+		if (StringUtility.isNullOrEmpty(jsonObj.getUniqueId()) && !isReplace) {
+			out = "Il campo uniqueId deve essere valorizzato.";
+		} else if (StringUtility.isNullOrEmpty(jsonObj.getRepositoryUniqueId())) {
+			out = "Il campo repositoryUniqueId deve essere valorizzato.";
+		} else if (jsonObj.getClassCode() == null) {
+			out = "Il campo classCode deve essere valorizzato.";
+		} else if (jsonObj.getPracticeSettingCode() == null) {
+			out = "Il campo practiceSettingCode deve essere valorizzato.";
+		} else if (jsonObj.getContentTypeCode() == null) {
+			out = "Il campo contentTypeCode deve essere valorizzato.";
+		} else if (StringUtility.isNullOrEmpty(jsonObj.getSubmissionSetUniqueId())) {
+			out = "Il campo submissionSetUniqueId deve essere valorizzato.";
+		} else if (jsonObj.getHealthcareFacilityTypeCode() == null) {
+			out = "Il campo healthcareFacilityTypeCode deve essere valorizzato.";
+		} else if (jsonObj.getAdministrativeRequest() == null || jsonObj.getAdministrativeRequest().isEmpty()) {
+			out = "Il campo administrativeRequest deve essere valorizzato.";
+		}
+
+		if (out == null && jsonObj.getDescriptions() != null) {
+			out = validateDescriptions(jsonObj.getDescriptions());
+		}
+
+		if (out == null && jsonObj.getEventCodeList() != null) {
+			for (String eventCode : jsonObj.getEventCodeList()) {
+				if (EventCodeEnum.fromValue(eventCode) == null) {
+					out = "Il campo eventCodeList contiene un valore non consentito: " + eventCode;
+					break;
+				}
+			}
+		}
+
+		return out;
+	}
+
+	/**
+	 * Format checks of the optional INI metadata that replace the bundle when it lacks them:
+	 * confidentialityCode (N, R, V), authorPerson (valid fiscal code or VAT number), referenceIdList (NRE).
+	 */
+	protected String checkFhirPublicationOptionalElements(final FhirPublicationReqDTO jsonObj) {
+		if (!StringUtility.isNullOrEmpty(jsonObj.getConfidentialityCode())
+				&& ConfidentialityCodeEnum.fromCode(jsonObj.getConfidentialityCode()) == null) {
+			return "Il campo confidentialityCode deve essere uno tra N, R, V.";
+		}
+
+		final String author = jsonObj.getAuthorPerson();
+		if (!StringUtility.isNullOrEmpty(author)) {
+			final int esito = CfUtility.validaCF(author.trim());
+			if (esito != CfUtility.CF_OK_16 && esito != CfUtility.CF_ENI_OK && esito != CfUtility.CF_STP_OK) {
+				return "Il campo authorPerson deve essere un codice fiscale (16 caratteri) o una partita IVA (11 cifre) validi.";
+			}
+		}
+
+		if (jsonObj.getReferenceIdList() != null) {
+			for (String nre : jsonObj.getReferenceIdList()) {
+				if (StringUtility.isNullOrEmpty(nre) || !nre.trim().matches("[A-Za-z0-9]{15}")) {
+					return "Il campo referenceIdList deve contenere NRE di 15 caratteri alfanumerici.";
+				}
+			}
+		}
+		return null;
+	}
 
 	protected void validateUpdateMetadataReq(final UpdateMetadataReqDTO out, final String resourceHl7Type) {
 		final String errorMsg = checkUpdateMandatoryElements(out,resourceHl7Type);

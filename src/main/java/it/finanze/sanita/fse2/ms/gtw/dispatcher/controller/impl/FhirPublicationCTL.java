@@ -46,10 +46,10 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.ResourceDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.ValidationCreationInputDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.ValidationDataDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.IniReferenceRequestDTO;
-import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreateReplaceMetadataDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationCreateReqDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationReplaceReqDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreateReplaceWiiDTO;
-import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreationReqDTO;
-import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationUpdateReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.ErrorResponseDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.LogTraceInfoDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.PublicationResDTO;
@@ -115,11 +115,11 @@ public class FhirPublicationCTL extends AbstractCTL implements IFhirPublicationC
 	private it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IConfigSRV configSRV;
 
 	@Override
-	public ResponseEntity<PublicationResDTO> create(final PublicationCreationReqDTO requestBody, final MultipartFile file, final HttpServletRequest request) {
+	public ResponseEntity<PublicationResDTO> create(final FhirPublicationCreateReqDTO requestBody, final MultipartFile file, final HttpServletRequest request) {
 		final Date startDateOperation = new Date();
 		final LogTraceInfoDTO traceInfoDTO = getLogTraceInfo();
 
-		log.info("[START] {}() with arguments {}={}, {}={}, {}={}","create","traceId", traceInfoDTO.getTraceID(),"wif", requestBody.getWorkflowInstanceId(),"idDoc", requestBody.getIdentificativoDoc());
+		log.info("[START] {}() with arguments {}={}, {}={}, {}={}","create","traceId", traceInfoDTO.getTraceID(),"wif", requestBody.getWorkflowInstanceId(),"idDoc", requestBody.getUniqueId());
 
 		final JWTPayloadDTO jwtPayloadToken = extractAndValidateJWT(request, EventTypeEnum.FHIR_CREATE);
 		request.setAttribute("JWT_ISSUER", jwtPayloadToken.getIss());
@@ -150,7 +150,7 @@ public class FhirPublicationCTL extends AbstractCTL implements IFhirPublicationC
 			warning = Misc.WARN_EXTRACTION_SELECTION;
 		}
 
-		log.info("[EXIT] {}() with arguments {}={}, {}={}, {}={}","create","traceId", traceInfoDTO.getTraceID(),"wif", requestBody.getWorkflowInstanceId(),"idDoc", requestBody.getIdentificativoDoc());
+		log.info("[EXIT] {}() with arguments {}={}, {}={}, {}={}","create","traceId", traceInfoDTO.getTraceID(),"wif", requestBody.getWorkflowInstanceId(),"idDoc", requestBody.getUniqueId());
 
 		return new ResponseEntity<>(new PublicationResDTO(traceInfoDTO, warning, validationInfo.getValidationData().getWorkflowInstanceId()), HttpStatus.CREATED);
 	}
@@ -175,7 +175,7 @@ public class FhirPublicationCTL extends AbstractCTL implements IFhirPublicationC
 	}
 
 	@Override
-	public ResponseEntity<PublicationResDTO> replace(final String idDoc, final PublicationUpdateReqDTO requestBody, final MultipartFile file, final HttpServletRequest request) {
+	public ResponseEntity<PublicationResDTO> replace(final String idDoc, final FhirPublicationReplaceReqDTO requestBody, final MultipartFile file, final HttpServletRequest request) {
 
 		final Date startDateOperation = new Date();
 		final LogTraceInfoDTO traceInfoDTO = getLogTraceInfo();
@@ -250,7 +250,7 @@ public class FhirPublicationCTL extends AbstractCTL implements IFhirPublicationC
  
 
 	private ValidationDataDTO executePublicationReplace(final ValidationCreationInputDTO validation,
-			final JWTPayloadDTO jwtPayloadToken, PublicationCreateReplaceWiiDTO jsonObj, final byte[] bytePDF,
+			final JWTPayloadDTO jwtPayloadToken, FhirPublicationReqDTO jsonObj, final byte[] bytePDF,
 			final String bundle) {
 		ValidationDataDTO validationInfo = null;
 		
@@ -273,7 +273,7 @@ public class FhirPublicationCTL extends AbstractCTL implements IFhirPublicationC
 	}
 
 	private ResourceDTO buildMetadata(String transformId, String engineId,
-			final JWTPayloadDTO jwtPayloadToken, PublicationCreateReplaceMetadataDTO jsonObj, final byte[] bytePDF,
+			final JWTPayloadDTO jwtPayloadToken, FhirPublicationReqDTO jsonObj, final byte[] bytePDF,
 			final String bundle, final String documentSha256) {
 		String sha1 = StringUtility.encodeSHA1(bytePDF);
 		
@@ -292,7 +292,10 @@ public class FhirPublicationCTL extends AbstractCTL implements IFhirPublicationC
 					throw new ValidationException(error);
 				
 			}			
- 		} catch(Exception ex) {
+ 		} catch (ValidationException ve) {
+			// Already carries its own type/instance (e.g. mandatory INI metadata missing): do not reshape it
+			throw ve;
+		} catch(Exception ex) {
  			final ErrorResponseDTO error = ErrorResponseDTO.builder()
 					.type(GENERIC_ERROR.getType())
 					.title(GENERIC_ERROR.getTitle())
@@ -341,7 +344,7 @@ public class FhirPublicationCTL extends AbstractCTL implements IFhirPublicationC
 
 		String bundleJson = validationResult.getFhirResource()!=null ? validationResult.getFhirResource().getBundleJson() : "";
 		validationResult.setValidationData(executePublicationReplace(validationResult,
-				jwtPayloadToken, validationResult.getJsonObj(), validationResult.getFile(), bundleJson));
+				jwtPayloadToken, validationResult.getFhirJsonObj(), validationResult.getFile(), bundleJson));
 
 		return validationResult;
 
@@ -357,10 +360,13 @@ public class FhirPublicationCTL extends AbstractCTL implements IFhirPublicationC
 		validation.setValidationData(validationInfo);
 
 		try {
-			PublicationCreateReplaceWiiDTO jsonObj = getAndValidatePublicationReq(request.getParameter("requestBody"), isReplace);
+			// The direct FHIR flow uses the INI metadata names; the legacy equivalent feeds the services shared with the CDA flow
+			FhirPublicationReqDTO fhirJsonObj = getAndValidateFhirPublicationReq(request.getParameter("requestBody"), isReplace);
+			validation.setFhirJsonObj(fhirJsonObj);
+			PublicationCreateReplaceWiiDTO jsonObj = fhirJsonObj.toLegacy();
 			validation.setJsonObj(jsonObj);
 
-			String idDoc = jsonObj.getIdentificativoDoc();
+			String idDoc = fhirJsonObj.getUniqueId();
 
 			if(!isValidMasterId(idDoc)) throw new ValidationException(createMasterIdError());
 

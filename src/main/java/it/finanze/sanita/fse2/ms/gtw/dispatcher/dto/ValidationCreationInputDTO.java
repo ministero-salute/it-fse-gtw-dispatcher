@@ -11,6 +11,7 @@
  */
 package it.finanze.sanita.fse2.ms.gtw.dispatcher.dto;
 
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreateReplaceWiiDTO;
 import lombok.Data;
 import org.jsoup.nodes.Document;
@@ -23,6 +24,8 @@ public class ValidationCreationInputDTO {
     private String cda;
 
     private PublicationCreateReplaceWiiDTO jsonObj;
+
+    private FhirPublicationReqDTO fhirJsonObj;
     
     private byte[] file;
     

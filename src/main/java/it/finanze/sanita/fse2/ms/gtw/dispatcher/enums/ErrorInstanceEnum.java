@@ -25,6 +25,7 @@ public enum ErrorInstanceEnum {
 	DIFFERENT_HASH("/jwt-hash-match", "Hash of document different from hash in JWT"),
 	MISSING_MANDATORY_ELEMENT("/request-missing-field", "Missing required field in request body"),
 	INVALID_DATE_FORMAT("/request-invalid-date-format", "Field of type date not correctly inputed"),
+	INVALID_FIELD_FORMAT("/request-invalid-field-format", "Field not correctly inputed"),
 	SEMANTIC_WARNING("/schematron-malformed/warning", "Schematron malformed with non-blocking problem"),
 	SEMANTIC_ERROR("/schematron-malformed/error", "Schematron malformed with blocking error"),
 	DOCUMENT_TYPE_MISMATCH("/jwt-document-type", "Mismatch on document type from JWT to CDA"),

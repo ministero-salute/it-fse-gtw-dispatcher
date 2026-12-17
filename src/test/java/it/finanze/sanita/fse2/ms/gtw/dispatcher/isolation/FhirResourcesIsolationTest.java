@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.client.impl.FhirMappingClient;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.config.FlowsCFG;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.*;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationCreateReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreationReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.response.client.TransformResDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.*;
@@ -70,6 +71,24 @@ class FhirResourcesIsolationTest {
         return r;
     }
 
+    /** Request body of the direct FHIR flow, with the INI metadata names. */
+    static FhirPublicationCreateReqDTO fhirRequest() {
+        var r = new FhirPublicationCreateReqDTO();
+        r.setUniqueId("1.2.3^document");
+        r.setRepositoryUniqueId("2.16.840.1.113883.2.9.2.080.4.5.1234");
+        r.setSubmissionSetUniqueId("submission");
+        r.setHealthcareFacilityTypeCode(HealthcareFacilityEnum.Ospedale);
+        r.setPracticeSettingCode(PracticeSettingCodeEnum.AD_PSC001);
+        r.setClassCode(TipoDocAltoLivEnum.REF);
+        r.setContentTypeCode(AttivitaClinicaEnum.CON);
+        r.setAdministrativeRequest(List.of(AdministrativeReqEnum.values()[0]));
+        r.setDescriptions(List.of("description"));
+        r.setEventCodeList(List.of(EventCodeEnum.values()[0].getCode()));
+        r.setServiceStartTime("20261030100000");
+        r.setServiceStopTime("20261030110000");
+        return r;
+    }
+
     @Test
     void mapsClinicalMetadataAndMappingRequestFromCda() throws Exception {
         when(client.callConvertCdaInBundle(any())).thenReturn(new TransformResDTO(null, new Document("resourceType", "Bundle")));
@@ -96,7 +115,7 @@ class FhirResourcesIsolationTest {
     @Test
     void mapsDirectFhirMetadataAndAddsDocumentReference() throws Exception {
         when(client.addDocumentReferenceToBundle(any())).thenReturn(new TransformResDTO(null, new Document("resourceType", "Bundle")));
-        var result = service.createFhirResourcesFromBundle(BUNDLE, "APR", request(), 12, "hash", "080", "institution", "sha1", "RSSMRA22A01A399Z^^^&2.16.840.1.113883.2.9.4.3.2&ISO");
+        var result = service.createFhirResourcesFromBundle(BUNDLE, "APR", fhirRequest(), 12, "hash", "080", "institution", "sha1", "RSSMRA22A01A399Z^^^&2.16.840.1.113883.2.9.4.3.2&ISO");
         var entry = json.readTree(result.getDocumentEntryJson());
         // patientId comes from the validated JWT person_id, not from the bundle
         assertEquals("RSSMRA22A01A399Z^^^&2.16.840.1.113883.2.9.4.3.2&ISO", entry.path("patientId").asText());
@@ -147,5 +166,84 @@ class FhirResourcesIsolationTest {
         var failure = new IllegalStateException("mapper unavailable");
         when(client.callConvertDocumentInTransaction(any())).thenThrow(failure);
         assertSame(failure, assertThrows(IllegalStateException.class, () -> service.convertDocumentToTransaction(BUNDLE)));
+    }
+
+    private static final String PERSON_ID = "RSSMRA22A01A399Z^^^&2.16.840.1.113883.2.9.4.3.2&ISO";
+
+    private com.fasterxml.jackson.databind.JsonNode directFhirEntry(String bundle, FhirPublicationCreateReqDTO body) throws Exception {
+        when(client.addDocumentReferenceToBundle(any())).thenReturn(new TransformResDTO(null, new Document("resourceType", "Bundle")));
+        var result = service.createFhirResourcesFromBundle(bundle, "APR", body, 12, "hash", "080", "institution", "sha1", PERSON_ID);
+        return json.readTree(result.getDocumentEntryJson());
+    }
+
+    @Test
+    void bundleValuesWinOverTheOptionalBodyFields() throws Exception {
+        var body = fhirRequest();
+        body.setConfidentialityCode("V");
+        body.setAuthorPerson("CTRMNN75E42H501H");
+        var entry = directFhirEntry(BUNDLE, body);
+        assertEquals("N", entry.path("confidentialityCode").asText());
+        assertEquals("AUTHOR^^^^^^^^&1.2.3&ISO", entry.path("author").asText());
+    }
+
+    @Test
+    void bodyFillsConfidentialityAndAuthorPersonWhenTheBundleLacksThem() throws Exception {
+        var bundle = BUNDLE.replace("\"confidentiality\":\"N\",", "")
+                .replace("{\"reference\":\"urn:uuid:author\"}", "{\"reference\":\"urn:uuid:device\"}")
+                .replace("{\"fullUrl\":\"urn:uuid:author\"", "{\"fullUrl\":\"urn:uuid:device\",\"resource\":{\"resourceType\":\"Device\"}},{\"fullUrl\":\"urn:uuid:author\"");
+        var body = fhirRequest();
+        body.setConfidentialityCode("R");
+        body.setAuthorPerson("CTRMNN75E42H501H");
+        body.setReferenceIdList(List.of("1300A4000000248"));
+        var entry = directFhirEntry(bundle, body);
+        assertEquals("R", entry.path("confidentialityCode").asText());
+        assertEquals("Restricted", entry.path("confidentialityCodeDisplayName").asText());
+        assertEquals("CTRMNN75E42H501H^^^^^^^^&2.16.840.1.113883.2.9.4.3.2&ISO", entry.path("author").asText());
+        assertEquals("1300A4000000248^^^&2.16.840.1.113883.2.9.4.3.8&ISO^urn:ihe:iti:xds:2013:order", entry.path("referenceIdList").get(0).asText());
+    }
+
+    @Test
+    void vatNumberInBodyAuthorPersonUsesThePartitaIvaOid() throws Exception {
+        var bundle = BUNDLE.replace("{\"reference\":\"urn:uuid:author\"}", "{\"reference\":\"urn:uuid:device\"}")
+                .replace("{\"fullUrl\":\"urn:uuid:author\"", "{\"fullUrl\":\"urn:uuid:device\",\"resource\":{\"resourceType\":\"Device\"}},{\"fullUrl\":\"urn:uuid:author\"");
+        var body = fhirRequest();
+        body.setAuthorPerson("12345678903");
+        assertEquals("12345678903^^^^^^^^&2.16.840.1.113883.2.9.6.3.2&ISO", directFhirEntry(bundle, body).path("author").asText());
+    }
+
+    @Test
+    void missingConfidentialityIsRejectedSynchronously() {
+        var bundle = BUNDLE.replace("\"confidentiality\":\"N\",", "");
+        var error = assertThrows(ValidationException.class,
+                () -> service.createFhirResourcesFromBundle(bundle, "APR", fhirRequest(), 12, "hash", "080", "institution", "sha1", PERSON_ID));
+        assertTrue(error.getError().getDetail().contains("confidentialityCode"));
+        assertEquals(RestExecutionResultEnum.MANDATORY_ELEMENT_ERROR.getType(), error.getError().getType());
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void missingAuthorPersonIsRejectedSynchronously() {
+        var bundle = BUNDLE.replace("{\"reference\":\"urn:uuid:author\"}", "{\"reference\":\"urn:uuid:device\"}")
+                .replace("{\"fullUrl\":\"urn:uuid:author\"", "{\"fullUrl\":\"urn:uuid:device\",\"resource\":{\"resourceType\":\"Device\"}},{\"fullUrl\":\"urn:uuid:author\"");
+        var error = assertThrows(ValidationException.class,
+                () -> service.createFhirResourcesFromBundle(bundle, "APR", fhirRequest(), 12, "hash", "080", "institution", "sha1", PERSON_ID));
+        assertTrue(error.getError().getDetail().contains("authorPerson"));
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void referenceIdListIsOmittedWhenNeitherBundleNorBodyHaveIt() throws Exception {
+        var entry = directFhirEntry(BUNDLE, fhirRequest());
+        assertTrue(entry.path("referenceIdList").isMissingNode() || entry.path("referenceIdList").isNull() || entry.path("referenceIdList").isEmpty());
+    }
+
+    @Test
+    void differingBodyValuesProduceAWarningAndTheBundlePrevails() throws Exception {
+        when(client.addDocumentReferenceToBundle(any())).thenReturn(new TransformResDTO(null, new Document("resourceType", "Bundle")));
+        var body = fhirRequest();
+        body.setConfidentialityCode("V");
+        var result = service.createFhirResourcesFromBundle(BUNDLE, "APR", body, 12, "hash", "080", "institution", "sha1", PERSON_ID);
+        assertEquals("N", json.readTree(result.getDocumentEntryJson()).path("confidentialityCode").asText());
+        assertTrue(result.getWarning().contains("confidentialityCode"));
     }
 }
