@@ -18,7 +18,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.AdministrativeReqEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.AttivitaClinicaEnum;
-import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.HealthDataFormatEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.HealthcareFacilityEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.InjectionModeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.PracticeSettingCodeEnum;
@@ -111,9 +110,6 @@ public class FhirPublicationReqDTO {
 	@Schema(description = "Modalità di iniezione del bundle")
 	private InjectionModeEnum mode;
 
-	@Schema(description = "Formato dei dati sanitari")
-	private HealthDataFormatEnum healthDataFormat;
-
 	@Schema(description = "Identificativo del workflow")
 	@Size(min = 0, max = 256)
 	private String workflowInstanceId;
@@ -141,7 +137,6 @@ public class FhirPublicationReqDTO {
 		out.setAdministrativeRequest(administrativeRequest);
 		out.setDescriptions(descriptions);
 		out.setMode(mode);
-		out.setHealthDataFormat(healthDataFormat);
 		out.setWorkflowInstanceId(workflowInstanceId);
 		return out;
 	}
