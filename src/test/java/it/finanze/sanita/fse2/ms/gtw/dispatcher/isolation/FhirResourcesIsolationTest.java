@@ -86,6 +86,9 @@ class FhirResourcesIsolationTest {
         r.setEventCodeList(List.of(EventCodeEnum.values()[0].getCode()));
         r.setServiceStartTime("20261030100000");
         r.setServiceStopTime("20261030110000");
+        // mandatory in the body: same values as the BUNDLE fixture, so that bundle and body are consistent
+        r.setConfidentialityCode("N");
+        r.setAuthorPerson("CTRMNN75E42H501H");
         return r;
     }
 
@@ -99,6 +102,8 @@ class FhirResourcesIsolationTest {
         assertEquals("Clinical report", entry.path("title").asText());
         assertEquals("sha1", entry.path("hash").asText());
         assertEquals(123, entry.path("size").asInt());
+        // the combined PDF+CDA value of the AD stays reserved to CDA documents
+        assertEquals("application/pdf+text/x-cda-r2+xml", entry.path("mimeType").asText());
         assertEquals("ORDER^^^&2.16.840.1.113883.2.9.4.3.8&ISO^urn:ihe:iti:xds:2013:order", entry.path("referenceIdList").get(0).asText());
         var submission = json.readTree(result.getSubmissionSetEntryJson());
         assertEquals("2.16.840.1.113883.2.9.2.80", submission.path("sourceId").asText());
@@ -120,9 +125,11 @@ class FhirResourcesIsolationTest {
         // patientId comes from the validated JWT person_id, not from the bundle
         assertEquals("RSSMRA22A01A399Z^^^&2.16.840.1.113883.2.9.4.3.2&ISO", entry.path("patientId").asText());
         assertEquals("Clinical report", entry.path("title").asText());
-        // authorPerson comes from the resource referenced by Composition.author, not from the first Practitioner
-        assertEquals("AUTHOR^^^^^^^^&1.2.3&ISO", entry.path("author").asText());
+        // authorPerson is the request body one (mandatory), the bundle author is only a consistency check
+        assertEquals("CTRMNN75E42H501H^^^^^^^^&2.16.840.1.113883.2.9.4.3.2&ISO", entry.path("author").asText());
         assertEquals("11502-2", entry.path("typeCode").asText());
+        // a direct FHIR bundle is not a CDA: the plain FHIR value is sent, not the PDF+CDA one
+        assertEquals("application/fhir+json", entry.path("mimeType").asText());
         // Composition.encounter is not an order identifier: no NRE, so referenceIdList is not set
         assertTrue(entry.path("referenceIdList").isMissingNode() || entry.path("referenceIdList").isNull() || entry.path("referenceIdList").isEmpty());
         verify(client).addDocumentReferenceToBundle(argThat(r -> BUNDLE.equals(r.getBundleJson())));
@@ -177,56 +184,54 @@ class FhirResourcesIsolationTest {
     }
 
     @Test
-    void bundleValuesWinOverTheOptionalBodyFields() throws Exception {
+    void bodyValuesAreSentToIniEvenWhenTheBundleCarriesTheSameMetadata() throws Exception {
         var body = fhirRequest();
-        body.setConfidentialityCode("V");
-        body.setAuthorPerson("CTRMNN75E42H501H");
+        body.setConfidentialityCode("R");
         var entry = directFhirEntry(BUNDLE, body);
-        assertEquals("N", entry.path("confidentialityCode").asText());
-        assertEquals("AUTHOR^^^^^^^^&1.2.3&ISO", entry.path("author").asText());
+        // the bundle says N, the mandatory body field says R: the body is what INI receives
+        assertEquals("R", entry.path("confidentialityCode").asText());
+        assertEquals("Restricted", entry.path("confidentialityCodeDisplayName").asText());
+        assertEquals("CTRMNN75E42H501H^^^^^^^^&2.16.840.1.113883.2.9.4.3.2&ISO", entry.path("author").asText());
     }
 
     @Test
-    void bodyFillsConfidentialityAndAuthorPersonWhenTheBundleLacksThem() throws Exception {
+    void bodyIsEnoughWhenTheBundleLacksConfidentialityAndAuthor() throws Exception {
         var bundle = BUNDLE.replace("\"confidentiality\":\"N\",", "")
                 .replace("{\"reference\":\"urn:uuid:author\"}", "{\"reference\":\"urn:uuid:device\"}")
                 .replace("{\"fullUrl\":\"urn:uuid:author\"", "{\"fullUrl\":\"urn:uuid:device\",\"resource\":{\"resourceType\":\"Device\"}},{\"fullUrl\":\"urn:uuid:author\"");
         var body = fhirRequest();
         body.setConfidentialityCode("R");
-        body.setAuthorPerson("CTRMNN75E42H501H");
         body.setReferenceIdList(List.of("1300A4000000248"));
         var entry = directFhirEntry(bundle, body);
         assertEquals("R", entry.path("confidentialityCode").asText());
-        assertEquals("Restricted", entry.path("confidentialityCodeDisplayName").asText());
         assertEquals("CTRMNN75E42H501H^^^^^^^^&2.16.840.1.113883.2.9.4.3.2&ISO", entry.path("author").asText());
         assertEquals("1300A4000000248^^^&2.16.840.1.113883.2.9.4.3.8&ISO^urn:ihe:iti:xds:2013:order", entry.path("referenceIdList").get(0).asText());
     }
 
     @Test
     void vatNumberInBodyAuthorPersonUsesThePartitaIvaOid() throws Exception {
-        var bundle = BUNDLE.replace("{\"reference\":\"urn:uuid:author\"}", "{\"reference\":\"urn:uuid:device\"}")
-                .replace("{\"fullUrl\":\"urn:uuid:author\"", "{\"fullUrl\":\"urn:uuid:device\",\"resource\":{\"resourceType\":\"Device\"}},{\"fullUrl\":\"urn:uuid:author\"");
         var body = fhirRequest();
         body.setAuthorPerson("12345678903");
-        assertEquals("12345678903^^^^^^^^&2.16.840.1.113883.2.9.6.3.2&ISO", directFhirEntry(bundle, body).path("author").asText());
+        assertEquals("12345678903^^^^^^^^&2.16.840.1.113883.2.9.6.3.2&ISO", directFhirEntry(BUNDLE, body).path("author").asText());
     }
 
     @Test
-    void missingConfidentialityIsRejectedSynchronously() {
-        var bundle = BUNDLE.replace("\"confidentiality\":\"N\",", "");
+    void missingConfidentialityInTheBodyIsRejectedEvenIfTheBundleHasIt() {
+        var body = fhirRequest();
+        body.setConfidentialityCode(null);
         var error = assertThrows(ValidationException.class,
-                () -> service.createFhirResourcesFromBundle(bundle, "APR", fhirRequest(), 12, "hash", "080", "institution", "sha1", PERSON_ID));
+                () -> service.createFhirResourcesFromBundle(BUNDLE, "APR", body, 12, "hash", "080", "institution", "sha1", PERSON_ID));
         assertTrue(error.getError().getDetail().contains("confidentialityCode"));
         assertEquals(RestExecutionResultEnum.MANDATORY_ELEMENT_ERROR.getType(), error.getError().getType());
         verifyNoInteractions(client);
     }
 
     @Test
-    void missingAuthorPersonIsRejectedSynchronously() {
-        var bundle = BUNDLE.replace("{\"reference\":\"urn:uuid:author\"}", "{\"reference\":\"urn:uuid:device\"}")
-                .replace("{\"fullUrl\":\"urn:uuid:author\"", "{\"fullUrl\":\"urn:uuid:device\",\"resource\":{\"resourceType\":\"Device\"}},{\"fullUrl\":\"urn:uuid:author\"");
+    void missingAuthorPersonInTheBodyIsRejectedEvenIfTheBundleHasIt() {
+        var body = fhirRequest();
+        body.setAuthorPerson(null);
         var error = assertThrows(ValidationException.class,
-                () -> service.createFhirResourcesFromBundle(bundle, "APR", fhirRequest(), 12, "hash", "080", "institution", "sha1", PERSON_ID));
+                () -> service.createFhirResourcesFromBundle(BUNDLE, "APR", body, 12, "hash", "080", "institution", "sha1", PERSON_ID));
         assertTrue(error.getError().getDetail().contains("authorPerson"));
         verifyNoInteractions(client);
     }
@@ -238,12 +243,15 @@ class FhirResourcesIsolationTest {
     }
 
     @Test
-    void differingBodyValuesProduceAWarningAndTheBundlePrevails() throws Exception {
+    void differingBodyValuesProduceAWarningAndTheBodyPrevails() throws Exception {
         when(client.addDocumentReferenceToBundle(any())).thenReturn(new TransformResDTO(null, new Document("resourceType", "Bundle")));
         var body = fhirRequest();
         body.setConfidentialityCode("V");
         var result = service.createFhirResourcesFromBundle(BUNDLE, "APR", body, 12, "hash", "080", "institution", "sha1", PERSON_ID);
-        assertEquals("N", json.readTree(result.getDocumentEntryJson()).path("confidentialityCode").asText());
+        assertEquals("V", json.readTree(result.getDocumentEntryJson()).path("confidentialityCode").asText());
+        // the bundle says N and its author is AUTHOR^^^^^^^^&1.2.3&ISO: both differ from the body
         assertTrue(result.getWarning().contains("confidentialityCode"));
+        assertTrue(result.getWarning().contains("authorPerson"));
     }
+
 }

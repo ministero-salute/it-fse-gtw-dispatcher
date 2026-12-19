@@ -65,7 +65,8 @@ class AbstractControllerIsolationTest extends AbstractCTL {
     static Stream<Consumer<it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.FhirPublicationCreateReqDTO>> missingFhirPublicationFields() {
         return Stream.of(r -> r.setUniqueId(null), r -> r.setRepositoryUniqueId(null), r -> r.setClassCode(null),
                 r -> r.setPracticeSettingCode(null), r -> r.setContentTypeCode(null), r -> r.setSubmissionSetUniqueId(null),
-                r -> r.setHealthcareFacilityTypeCode(null), r -> r.setAdministrativeRequest(null));
+                r -> r.setHealthcareFacilityTypeCode(null), r -> r.setAdministrativeRequest(null),
+                r -> r.setConfidentialityCode(null), r -> r.setAuthorPerson(null));
     }
 
     @ParameterizedTest
@@ -82,8 +83,6 @@ class AbstractControllerIsolationTest extends AbstractCTL {
     void fhirPublicationAcceptsNewNamesAndRejectsLegacyOnes() {
         var request = FhirResourcesIsolationTest.fhirRequest();
         request.setDescriptions(null);
-        request.setConfidentialityCode("N");
-        request.setAuthorPerson("CTRMNN75E42H501H");
         request.setReferenceIdList(java.util.List.of("1300A4000000248"));
         var parsed = getAndValidateFhirPublicationReq(StringUtility.toJSONJackson(request), false);
         assertEquals("1.2.3^document", parsed.getUniqueId());

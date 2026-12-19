@@ -79,12 +79,32 @@ public enum LowLevelDocEnum {
 
 	/**
 	 * Mapping tra il profilo FHIR (canonical URL in meta.profile di Bundle/Composition)
-	 * e il formatCode (templateId) previsto dall'Affinity Domain.
+	 * e il formatCode previsto dall'Affinity Domain. I profili qui elencati sono quelli gestiti dal gateway:
+	 * i bundle che ne dichiarano uno sono validati dal fhir-validator contro l'IG corrispondente.
 	 * Aggiungere qui i profili delle nuove tipologie documentali FHIR.
+	 * <p>
+	 * IG Telemonitoraggio (http://hl7.it/fhir/telemonitoraggio, 0.1.0): tutti i suoi documenti sono associati a
+	 * {@link #FHIR_TELEMONITORAGGIO}, assumendo che il formatCode FHIRDocumentTelemonitoraggio dell'AD 2.6.4
+	 * copra tutti i documenti di telemonitoraggio (assunzione da confermare con gli SME).
+	 * <p>
+	 * IG Televisita (http://hl7.it/fhir/televisita, 0.2.0): il Referto di Televisita (typeCode 75496-0) è associato a
+	 * {@link #FHIR_TELEVISITA}. Il profilo prevale sul typeCode (vedi FhirSRV), perché il 75496-0 è anche in TYPE_CODE_MAP
+	 * con il templateId del CDA di televisita.
 	 */
-	private static final Map<String, LowLevelDocEnum> FHIR_PROFILE_MAP = Map.of(
-			"http://hl7.it/fhir/lab-report/StructureDefinition/bundle-it-lab", REFERTO_LABORATORIO,
-			"http://hl7.it/fhir/lab-report/StructureDefinition/composition-it-lab", REFERTO_LABORATORIO);
+	private static final Map<String, LowLevelDocEnum> FHIR_PROFILE_MAP = Map.ofEntries(
+			Map.entry("http://hl7.it/fhir/lab-report/StructureDefinition/bundle-it-lab", REFERTO_LABORATORIO),
+			Map.entry("http://hl7.it/fhir/lab-report/StructureDefinition/composition-it-lab", REFERTO_LABORATORIO),
+			Map.entry("http://hl7.it/fhir/telemonitoraggio/StructureDefinition/BundlePianoTM", FHIR_TELEMONITORAGGIO),
+			Map.entry("http://hl7.it/fhir/telemonitoraggio/StructureDefinition/CompositionPianoTM", FHIR_TELEMONITORAGGIO),
+			Map.entry("http://hl7.it/fhir/telemonitoraggio/StructureDefinition/BundleRelazioneFinaleTM", FHIR_TELEMONITORAGGIO),
+			Map.entry("http://hl7.it/fhir/telemonitoraggio/StructureDefinition/CompositionRelazioneFinaleTelemonitoraggio", FHIR_TELEMONITORAGGIO),
+			Map.entry("http://hl7.it/fhir/telemonitoraggio/StructureDefinition/BundleReportRilevazioniTM", FHIR_TELEMONITORAGGIO),
+			Map.entry("http://hl7.it/fhir/telemonitoraggio/StructureDefinition/CompositionReportRilevazioneTM", FHIR_TELEMONITORAGGIO),
+			Map.entry("http://hl7.it/fhir/telemonitoraggio/StructureDefinition/BundleTesserinoDispositiviTM", FHIR_TELEMONITORAGGIO),
+			Map.entry("http://hl7.it/fhir/telemonitoraggio/StructureDefinition/CompositionTesserinoDispositiviTM", FHIR_TELEMONITORAGGIO),
+			Map.entry("http://hl7.it/fhir/televisita/StructureDefinition/BundleRefertodiTelevisita", FHIR_TELEVISITA),
+			Map.entry("http://hl7.it/fhir/televisita/StructureDefinition/BundleRefertoDiTelevisitaTransaction", FHIR_TELEVISITA),
+			Map.entry("http://hl7.it/fhir/televisita/StructureDefinition/CompositionRefertoTelevisita", FHIR_TELEVISITA));
 
 	/**
 	 * Restituisce il formatCode associato al profilo FHIR, ignorando l'eventuale versione ("|x.y").
@@ -138,12 +158,17 @@ public enum LowLevelDocEnum {
 		if (profile == null || profile.isBlank()) {
 			return null;
 		}
+		return FHIR_PROFILE_MAP.get(canonicalProfile(profile));
+	}
+
+	/** Canonical URL of a profile, without the optional version ("|x.y"). */
+	private static String canonicalProfile(String profile) {
+		if (profile == null) {
+			return null;
+		}
 		String canonical = profile.trim();
 		int versionSeparator = canonical.indexOf('|');
-		if (versionSeparator >= 0) {
-			canonical = canonical.substring(0, versionSeparator);
-		}
-		return FHIR_PROFILE_MAP.get(canonical);
+		return versionSeparator >= 0 ? canonical.substring(0, versionSeparator) : canonical;
 	}
 
 }

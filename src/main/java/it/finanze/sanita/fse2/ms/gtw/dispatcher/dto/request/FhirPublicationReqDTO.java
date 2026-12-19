@@ -32,9 +32,10 @@ import lombok.Setter;
  * Request body of the direct FHIR publication flow ({@code /v1/fhir-documents}).
  * <p>
  * Every field takes the name of the INI (ITI-42) metadata it feeds, instead of the Italian names used by the
- * CDA based flow. The legacy name is reported in each description as "ex". The three metadata that the bundle
- * cannot always guarantee ({@code confidentialityCode}, {@code authorPerson}, {@code referenceIdList}) are
- * optional here: the bundle is used when it carries a usable value, the body otherwise.
+ * CDA based flow. The legacy name is reported in each description as "ex". Three metadata cannot be guaranteed by
+ * the bundle: {@code confidentialityCode} and {@code authorPerson} are <b>mandatory</b> in the body (the value sent
+ * to INI is the body one, the bundle is only a consistency check), {@code referenceIdList} is optional (the bundle
+ * is used when it carries the NRE, the body otherwise).
  * <p>
  * Only the new names are accepted: a legacy name is rejected as an unrecognized parameter.
  */
@@ -93,12 +94,14 @@ public class FhirPublicationReqDTO {
 	@ArraySchema(schema = @Schema(maxLength = 1000, description = "Descriptions"))
 	private List<String> descriptions;
 
-	@Schema(description = "confidentialityCode (N, R, V). Facoltativo: usato solo se Composition.confidentiality del bundle manca o non è utilizzabile", allowableValues = { "N", "R", "V" })
+	@Schema(description = "confidentialityCode (N, R, V). Obbligatorio: è il valore inviato a INI; se Composition.confidentiality del bundle è diverso viene restituito un warning",
+			allowableValues = { "N", "R", "V" }, requiredMode = RequiredMode.REQUIRED)
 	@Size(min = 0, max = 1)
 	private String confidentialityCode;
 
 	@Schema(description = "authorPerson: codice fiscale della persona autore (16 caratteri) oppure partita IVA se l'autore è un'organizzazione (11 cifre). "
-			+ "Facoltativo: usato solo se il bundle non permette di ricavare l'autore", example = "CTRMNN75E42H501H")
+			+ "Obbligatorio: è il valore inviato a INI; se l'autore ricavato dal bundle è diverso viene restituito un warning",
+			example = "PROVAX00X00X000Y", requiredMode = RequiredMode.REQUIRED)
 	@Size(min = 0, max = 16)
 	private String authorPerson;
 

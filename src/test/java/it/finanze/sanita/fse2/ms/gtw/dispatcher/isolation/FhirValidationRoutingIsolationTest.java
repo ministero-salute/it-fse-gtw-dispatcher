@@ -52,6 +52,45 @@ class FhirValidationRoutingIsolationTest extends AbstractCTL {
 		ReflectionTestUtils.setField(this, "cdaFacadeSRV", facade);
 	}
 
+	private static String telemonitoringBundle(String bundleProfile) {
+		return "{\"resourceType\":\"Bundle\",\"type\":\"document\",\"meta\":{\"profile\":[\"http://hl7.it/fhir/telemonitoraggio/StructureDefinition/" + bundleProfile + "\"]},"
+				+ "\"entry\":[{\"resource\":{\"resourceType\":\"Composition\"}}]}";
+	}
+
+	@Test
+	void recognisesTheFourTelemonitoringBundlesAsIgBased() {
+		for (String profile : new String[] { "BundlePianoTM", "BundleRelazioneFinaleTM", "BundleReportRilevazioniTM", "BundleTesserinoDispositiviTM" }) {
+			assertTrue(isIgBasedBundle(telemonitoringBundle(profile)), profile);
+		}
+		// a versioned canonical URL is recognised too
+		assertTrue(isIgBasedBundle(telemonitoringBundle("BundlePianoTM").replace("BundlePianoTM", "BundlePianoTM|0.1.0")));
+		// a profile with the same prefix that does not belong to the IG is not routed to the fhir-validator
+		assertFalse(isIgBasedBundle(telemonitoringBundle("BundleSconosciuto")));
+	}
+
+	@Test
+	void recognisesTheTelevisitaProfilesAsIgBased() {
+		String base = "http://hl7.it/fhir/televisita/StructureDefinition/";
+		for (String profile : new String[] { "BundleRefertodiTelevisita", "BundleRefertoDiTelevisitaTransaction" }) {
+			String bundle = "{\"resourceType\":\"Bundle\",\"type\":\"document\",\"meta\":{\"profile\":[\"" + base + profile + "\"]},"
+					+ "\"entry\":[{\"resource\":{\"resourceType\":\"Composition\"}}]}";
+			assertTrue(isIgBasedBundle(bundle), profile);
+		}
+		String composition = "{\"resourceType\":\"Bundle\",\"type\":\"document\",\"entry\":[{\"resource\":{\"resourceType\":\"Composition\","
+				+ "\"meta\":{\"profile\":[\"" + base + "CompositionRefertoTelevisita\"]}}}]}";
+		assertTrue(isIgBasedBundle(composition));
+		String unknown = "{\"resourceType\":\"Bundle\",\"type\":\"document\",\"meta\":{\"profile\":[\"" + base + "BundleSconosciuto\"]},"
+				+ "\"entry\":[{\"resource\":{\"resourceType\":\"Composition\"}}]}";
+		assertFalse(isIgBasedBundle(unknown));
+	}
+
+	@Test
+	void recognisesTelemonitoringCompositionProfile() {
+		String bundle = "{\"resourceType\":\"Bundle\",\"type\":\"document\",\"entry\":[{\"resource\":{\"resourceType\":\"Composition\","
+				+ "\"meta\":{\"profile\":[\"http://hl7.it/fhir/telemonitoraggio/StructureDefinition/CompositionReportRilevazioneTM\"]}}}]}";
+		assertTrue(isIgBasedBundle(bundle));
+	}
+
 	@Test
 	void recognisesIgBasedBundles() {
 		assertTrue(isIgBasedBundle(IG_BUNDLE));

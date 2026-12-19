@@ -58,6 +58,8 @@ import lombok.extern.slf4j.Slf4j;
 public class FhirSRV implements IFhirSRV {
 
     private static final String SOURCE_ID_PREFIX = "2.16.840.1.113883.2.9.2.";
+    private static final String MIME_TYPE_PDF_CDA = "application/pdf+text/x-cda-r2+xml";
+    private static final String MIME_TYPE_FHIR = "application/fhir+json";
     private static final String PATH_PATIENT_ID = "ClinicalDocument > recordTarget > patientRole> id";
     // L'id dell'autore può essere espresso con o senza prefisso di namespace (es. <hl7:id>)
     private static final String PATH_AUTHOR_ID = "ClinicalDocument > author > assignedAuthor > id, ClinicalDocument > author > assignedAuthor > hl7|id";
@@ -140,7 +142,7 @@ public class FhirSRV implements IFhirSRV {
                 metadata.put(DocumentMetadataKeyEnum.PATIENT_ID, personId);
             }
 
-            DocumentEntryDTO docEntry = setDocumentEntryFields(requestBody, size, sha1, authorSlot, metadata);
+            DocumentEntryDTO docEntry = setDocumentEntryFields(requestBody, size, sha1, authorSlot, metadata, isCdaInput);
             output.setDocumentEntryJson(StringUtility.toJSON(docEntry));
 
             SubmissionSetEntryDTO sse = buildSubmissionSetEntry(requestBody, authorSlot, metadata, organizationId, isCdaInput);
@@ -258,43 +260,41 @@ public class FhirSRV implements IFhirSRV {
     }
 
     /**
-     * Resolves metadata for a direct FHIR document. These are the
-     * INI metadata that neither R4 nor the JWT guarantee, so for each of them:
-     * <ol>
-     *   <li>a usable value in the bundle wins;</li>
-     *   <li>otherwise the optional request body field is used;</li>
-     *   <li>if both are missing, confidentialityCode and authorPerson are rejected synchronously (instead of
-     *       leaving INI to reject the document asynchronously), while referenceIdList is simply not sent, since
-     *       the gateway cannot know whether the report comes from a dematerialized prescription.</li>
-     * </ol>
-     * When bundle and body are both valued but differ, the bundle prevails and a warning is returned.
+     * Resolves the INI metadata that neither R4 nor the JWT guarantee:
+     * <ul>
+     *   <li>confidentialityCode and authorPerson are mandatory in the request body: the body value is the one sent
+     *       to INI and the bundle is only a consistency check. If the body value is missing the document is
+     *       rejected synchronously (instead of leaving INI to reject it asynchronously); if the bundle carries a
+     *       different value the body prevails and a warning is returned;</li>
+     *   <li>referenceIdList is optional: the bundle wins when it carries the NRE, otherwise the body is used, and
+     *       if both are missing it is not sent, since the gateway cannot know whether the report comes from a
+     *       dematerialized prescription. When both are valued but differ, the bundle prevails with a warning.</li>
+     * </ul>
      */
     private void resolveBodyBackedMetadata(final Map<DocumentMetadataKeyEnum, Object> metadata, final AuthorSlotDTO authorSlot,
             final FhirPublicationReqDTO body, final List<String> warnings) {
 
-        // confidentialityCode
-        final ConfidentialityCodeEnum fromBundle = ConfidentialityCodeEnum.fromCode((String) metadata.get(DocumentMetadataKeyEnum.CONFIDENTIALITY_CODE));
-        final ConfidentialityCodeEnum fromBody = body != null ? ConfidentialityCodeEnum.fromCode(body.getConfidentialityCode()) : null;
-        final ConfidentialityCodeEnum confidentiality = fromBundle != null ? fromBundle : fromBody;
+        // confidentialityCode: mandatory in the body, the bundle is only a consistency check
+        final ConfidentialityCodeEnum confidentiality = body != null ? ConfidentialityCodeEnum.fromCode(body.getConfidentialityCode()) : null;
         if (confidentiality == null) {
-            throw missingMandatory("Il campo confidentialityCode deve essere valorizzato: Composition.confidentiality è assente o non è uno dei valori N, R, V e non è presente nella request body.");
+            throw missingMandatory("Il campo confidentialityCode deve essere valorizzato nella request body (N, R, V).");
         }
-        if (fromBundle != null && fromBody != null && fromBundle != fromBody) {
-            warnings.add("confidentialityCode: usato il valore del bundle (" + fromBundle.getCode() + "), ignorato quello della request body (" + fromBody.getCode() + ")");
+        final String confidentialityFromBundle = (String) metadata.get(DocumentMetadataKeyEnum.CONFIDENTIALITY_CODE);
+        if (!StringUtility.isNullOrEmpty(confidentialityFromBundle) && !confidentialityFromBundle.equalsIgnoreCase(confidentiality.getCode())) {
+            warnings.add("confidentialityCode: usato il valore della request body (" + confidentiality.getCode() + "), ignorato quello del bundle (" + confidentialityFromBundle + ")");
         }
         metadata.put(DocumentMetadataKeyEnum.CONFIDENTIALITY_CODE, confidentiality.getCode());
         metadata.put(DocumentMetadataKeyEnum.CONFIDENTIALITY_DISPLAY, confidentiality.getDisplay());
 
-        // authorPerson
+        // authorPerson: mandatory in the body, the bundle is only a consistency check
         final String authorFromBody = body != null ? toXcnFromBodyAuthor(body.getAuthorPerson()) : null;
-        if (StringUtility.isNullOrEmpty(authorSlot.getAuthor())) {
-            if (authorFromBody == null) {
-                throw missingMandatory("Il campo authorPerson deve essere valorizzato: il bundle non permette di ricavare l'autore (Composition.author senza identifier con codice fiscale) e non è presente nella request body.");
-            }
-            authorSlot.setAuthor(authorFromBody);
-        } else if (authorFromBody != null && !authorFromBody.equals(authorSlot.getAuthor())) {
-            warnings.add("authorPerson: usato il valore del bundle, ignorato quello della request body");
+        if (authorFromBody == null) {
+            throw missingMandatory("Il campo authorPerson deve essere valorizzato nella request body (codice fiscale o partita IVA).");
         }
+        if (!StringUtility.isNullOrEmpty(authorSlot.getAuthor()) && !authorFromBody.equals(authorSlot.getAuthor())) {
+            warnings.add("authorPerson: usato il valore della request body, ignorato quello ricavato dal bundle");
+        }
+        authorSlot.setAuthor(authorFromBody);
 
         // referenceIdList
         @SuppressWarnings("unchecked")
@@ -688,25 +688,26 @@ public class FhirSRV implements IFhirSRV {
                 metadata.put(DocumentMetadataKeyEnum.TYPE_DISPLAY, typeDisplay);
             }
 
-            // FormatCode: the AD has no value set for direct FHIR documents, so the formatCode of the
-            // equivalent CDA template is derived from Composition.type (1..1). The declared meta.profile
-            // is only a fallback, since it is optional (0..*).
-            LowLevelDocEnum formatEnum = LowLevelDocEnum.fromTypeCode(typeCode);
+            // FormatCode: a meta.profile of a managed IG (lab-report, telemonitoraggio, televisita) wins, because it
+            // identifies the document type and the AD has a FHIR formatCode for it. Otherwise the formatCode of the
+            // equivalent CDA template is derived from Composition.type (1..1), the only mandatory element.
+            // meta.profile is optional (0..*), so it cannot be the only source.
             List<String> profiles = new ArrayList<>();
+            profiles.addAll(FhirUtility.extractValues(bundleJson, "Bundle", "meta.profile"));
+            profiles.addAll(FhirUtility.extractValues(bundleJson, "Composition", "meta.profile"));
+            LowLevelDocEnum formatEnum = profiles.stream()
+                    .map(LowLevelDocEnum::fromFhirProfile)
+                    .filter(Objects::nonNull)
+                    .findFirst()
+                    .orElse(null);
             if (formatEnum == null) {
-                profiles.addAll(FhirUtility.extractValues(bundleJson, "Bundle", "meta.profile"));
-                profiles.addAll(FhirUtility.extractValues(bundleJson, "Composition", "meta.profile"));
-                formatEnum = profiles.stream()
-                        .map(LowLevelDocEnum::fromFhirProfile)
-                        .filter(Objects::nonNull)
-                        .findFirst()
-                        .orElse(null);
+                formatEnum = LowLevelDocEnum.fromTypeCode(typeCode);
             }
             if (formatEnum != null) {
                 metadata.put(DocumentMetadataKeyEnum.FORMAT_CODE, formatEnum.getCode());
                 metadata.put(DocumentMetadataKeyEnum.FORMAT_DISPLAY, formatEnum.getDescription());
             } else {
-                log.warn("FormatCode non determinabile: typeCode {} senza template CDA e nessun profilo FHIR mappato tra {}", typeCode, profiles);
+                log.warn("FormatCode non determinabile: nessun profilo FHIR mappato tra {} e typeCode {} senza template CDA", profiles, typeCode);
             }
 
             String creationTime = FhirUtility.extractValue(bundleJson, "Composition", "date");
@@ -735,7 +736,7 @@ public class FhirSRV implements IFhirSRV {
     @SuppressWarnings("unchecked")
     private DocumentEntryDTO setDocumentEntryFields(final PublicationCreateReplaceMetadataDTO requestBody,
             final Integer size, final String sha1, final AuthorSlotDTO authorSlotDTO,
-            final Map<DocumentMetadataKeyEnum, Object> metadata) {
+            final Map<DocumentMetadataKeyEnum, Object> metadata, final boolean isCdaInput) {
 
         DocumentEntryDTO de = new DocumentEntryDTO();
 
@@ -752,7 +753,9 @@ public class FhirSRV implements IFhirSRV {
 
         de.setConservazioneANorma(requestBody.getConservazioneANorma());
         de.setUniqueId(requestBody.getIdentificativoDoc());
-        de.setMimeType("application/pdf+text/x-cda-r2+xml");
+        // The combined PDF+CDA values of the AD are reserved to CDA documents: a direct FHIR bundle
+        // is published with the plain FHIR value.
+        de.setMimeType(isCdaInput ? MIME_TYPE_PDF_CDA : MIME_TYPE_FHIR);
         de.setHash(sha1);
         de.setSize(size);
 

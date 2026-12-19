@@ -297,7 +297,7 @@ public abstract class AbstractCTL {
 		}
 		if (errorMsg == null) {
 			errorInstance = ErrorInstanceEnum.INVALID_FIELD_FORMAT;
-			errorMsg = checkFhirPublicationOptionalElements(out);
+			errorMsg = checkFhirPublicationMetadataFormats(out);
 		}
 
 		if (errorMsg != null) {
@@ -329,6 +329,11 @@ public abstract class AbstractCTL {
 			out = "Il campo healthcareFacilityTypeCode deve essere valorizzato.";
 		} else if (jsonObj.getAdministrativeRequest() == null || jsonObj.getAdministrativeRequest().isEmpty()) {
 			out = "Il campo administrativeRequest deve essere valorizzato.";
+		} else if (StringUtility.isNullOrEmpty(jsonObj.getConfidentialityCode())) {
+			// The bundle cannot guarantee these two INI metadata, so the request body must always carry them
+			out = "Il campo confidentialityCode deve essere valorizzato.";
+		} else if (StringUtility.isNullOrEmpty(jsonObj.getAuthorPerson())) {
+			out = "Il campo authorPerson deve essere valorizzato.";
 		}
 
 		if (out == null && jsonObj.getDescriptions() != null) {
@@ -348,10 +353,11 @@ public abstract class AbstractCTL {
 	}
 
 	/**
-	 * Format checks of the optional INI metadata that replace the bundle when it lacks them:
-	 * confidentialityCode (N, R, V), authorPerson (valid fiscal code or VAT number), referenceIdList (NRE).
+	 * Format checks of the INI metadata that the bundle cannot guarantee: confidentialityCode (N, R, V) and
+	 * authorPerson (valid fiscal code or VAT number), both mandatory in the request body, and referenceIdList (NRE),
+	 * which is optional.
 	 */
-	protected String checkFhirPublicationOptionalElements(final FhirPublicationReqDTO jsonObj) {
+	protected String checkFhirPublicationMetadataFormats(final FhirPublicationReqDTO jsonObj) {
 		if (!StringUtility.isNullOrEmpty(jsonObj.getConfidentialityCode())
 				&& ConfidentialityCodeEnum.fromCode(jsonObj.getConfidentialityCode()) == null) {
 			return "Il campo confidentialityCode deve essere uno tra N, R, V.";
