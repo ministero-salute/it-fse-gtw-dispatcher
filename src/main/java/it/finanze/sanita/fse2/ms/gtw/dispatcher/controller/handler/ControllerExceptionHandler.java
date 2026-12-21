@@ -394,6 +394,26 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		return response(out, headers, status);
 	}
 
+	/**
+	 * Management of a generic bad request: type and title come from the result carried by the exception.
+	 *
+	 * @param ex		exception
+	 * @param request	request
+	 * @return			400 Bad Request
+	 */
+	@ExceptionHandler(value = {BadRequestException.class})
+	protected ResponseEntity<ErrorResponseDTO> handleBadRequestException(final BadRequestException ex, final WebRequest request) {
+		log.error("" , ex);
+		Integer status = 400;
+
+		ErrorResponseDTO out = new ErrorResponseDTO(getLogTraceInfo(), ex.getResult().getType(), ex.getResult().getTitle(), ex.getMessage(), status, ErrorInstanceEnum.NO_INFO.getInstance());
+
+		HttpHeaders headers = new HttpHeaders();
+		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
+
+		return new ResponseEntity<>(out, headers, status);
+	}
+
 	@Override
 	protected ResponseEntity<Object> handleMissingServletRequestPart(MissingServletRequestPartException ex, HttpHeaders h, HttpStatusCode s, WebRequest r) {
 		log.error("" , ex);

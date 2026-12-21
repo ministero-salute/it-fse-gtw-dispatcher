@@ -31,6 +31,7 @@ public final class ClientRoutes {
         public static final String REFERENCE_PATH = "get-reference";
         public static final String METADATA_PATH = "get-merged-metadati";
         public static final String GET_DOCUMENT_METADATA_PATH = "get-document-metadata";
+        public static final String UPDATE_EDS_PUBLISHED_PATH = "ini-update-eds-published";
     }
 
     @NoArgsConstructor(access = PRIVATE)

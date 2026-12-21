@@ -13,9 +13,11 @@ package it.finanze.sanita.fse2.ms.gtw.dispatcher.controller.impl;
 
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.config.Constants.App.MISSING_WORKFLOW_PLACEHOLDER;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum.BLOCKING_ERROR;
+import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum.NON_BLOCKING_ERROR;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum.SUCCESS;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum.EDS_DELETE;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum.INI_DELETE;
+import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum.INI_UPDATE;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum.PUBLICATION;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum.RIFERIMENTI_INI;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.RestExecutionResultEnum.FHIR_MAPPING_ERROR;
@@ -99,6 +101,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.UpdateFlowTypeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.BusinessException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ConnectionRefusedException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.EdsException;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.BadRequestException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.IniException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.MockEnabledException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.NoRecordFoundException;
@@ -874,7 +877,14 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 				kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, RIFERIMENTI_INI, BLOCKING_ERROR, errMsg, jsonObj, jwtPayloadToken, null);
 				throw new IniException(errMsg, wii);
 			}
-			// If found on INI -> Perform document validation 
+
+			// EDSpublished = TRUE -> document already published on EDS: blocking error 400
+			if ("TRUE".equalsIgnoreCase(docMetadata.getEdsPublished())) {
+				String errMsg = "Il metadato EDSpublished del documento è TRUE";
+				// kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, RIFERIMENTI_INI, BLOCKING_ERROR, errMsg, jsonObj, jwtPayloadToken, null);
+				throw new BadRequestException(RestExecutionResultEnum.EDS_PUBLISHED, errMsg);
+			}
+			// If found on INI -> Perform document validation
 			// Perform validation on the cda
 			warning = validate(cda, ActivityEnum.VALIDATION, wii, jwtPayloadToken.getIss());
 			// Status notification and build structured log
@@ -892,6 +902,12 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 			validationInfo.setValidationData(executePublicationPregresso(validationInfo, jwtPayloadToken, docRef, bytePDF, cda, wii));
 			// Send data to EDS
 			sendDataToEDS(validationInfo, jwtPayloadToken, idDoc, startDateOperation, traceInfoDTO, jsonObj);
+			// ITI-57 -> EDSpublished = TRUE on INI. Not blocking: the EDS request has already been sent,
+			// so a failure is returned as warning of a 200 response.
+			String edsPublishedWarning = updateEdsPublishedOnIni(idDoc, jwtPayloadToken, wii, traceInfoDTO, jsonObj);
+			if (!isNullOrEmpty(edsPublishedWarning)) {
+				warning = isNullOrEmpty(warning) ? edsPublishedWarning : warning + " | " + edsPublishedWarning;
+			}
 
 		}catch (final NoRecordFoundException exc){
 			throw new IniException(exc.getMessage(), wii);
@@ -900,6 +916,59 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 		}
 		log.info("[EXIT] {}() with arguments {}={}, {}={}, {}={}","pregresso","traceId", traceInfoDTO.getTraceID(),"wif", wii, "idDoc", idDoc);
 		return new ResponseEntity<>(new PublicationResDTO(traceInfoDTO, warning, wii), HttpStatus.OK);
+	}
+
+	/**
+	 * Sets urn:ita:fse:2025:EDSpublished = TRUE on INI (ITI-57) after the EDS request of the pregresso.
+	 *
+	 * @return null if INI has been updated, otherwise the warning to return to the caller
+	 */
+	private String updateEdsPublishedOnIni(String idDoc, JWTPayloadDTO jwtPayloadToken, String wii, LogTraceInfoDTO traceInfoDTO,
+			PublicationPregressoReqDTO requestBody) {
+		IniTraceResponseDTO res = null;
+		try {
+			res = iniClient.updateEdsPublished(idDoc, jwtPayloadToken, wii, "TRUE");
+		} catch (Exception ex) {
+			log.error("Error while updating EDSpublished on INI for document {}", idDoc, ex);
+		}
+		String warning;
+		if (res != null && Boolean.TRUE.equals(res.getEsito())) {
+
+			kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, INI_UPDATE, SUCCESS, "Metadato EDSpublished aggiornato a TRUE su INI",
+					requestBody, jwtPayloadToken, null);
+			return null;
+			
+		} else {
+			String iniError = res != null && !isNullOrEmpty(res.getMessage()) ? res.getMessage() : "errore sconosciuto";
+			warning = "Aggiornamento del metadato EDSpublished su INI non riuscito: " + iniError;
+		}
+		kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, INI_UPDATE, NON_BLOCKING_ERROR, warning, requestBody, jwtPayloadToken, null);
+		return warning;
+	}
+
+	/**
+	 * Reads the document again from INI (ITI-18 LeafClass) and checks that urn:ita:fse:2025:EDSpublished is TRUE.
+	 *
+	 * @return null if confirmed, otherwise the warning to return to the caller
+	 */
+	private String verifyEdsPublishedOnIni(String idDoc, JWTPayloadDTO jwtPayloadToken, String wii) {
+		final String prefix = "Aggiornamento del metadato EDSpublished su INI non confermato: ";
+		try {
+			GetDocumentMetadataDTO check = iniClient.documentMetadata(new IniReferenceRequestDTO(idDoc, jwtPayloadToken), wii);
+			if (check == null) {
+				return prefix + "nessuna risposta dalla ITI-18 di verifica";
+			}
+			if (!isNullOrEmpty(check.getErrorMessage())) {
+				return prefix + check.getErrorMessage();
+			}
+			if (!"TRUE".equalsIgnoreCase(check.getEdsPublished())) {
+				return prefix + "su INI il metadato vale " + (check.getEdsPublished() == null ? "null (assente)" : check.getEdsPublished());
+			}
+			return null;
+		} catch (Exception ex) {
+			log.error("Error while verifying EDSpublished on INI for document {}", idDoc, ex);
+			return prefix + "errore nella ITI-18 di verifica";
+		}
 	}
 
 	private void sendDataToEDS(ValidationCreationInputDTO validationInfo, JWTPayloadDTO jwtPayloadToken, String idDoc, Date startDateOperation, LogTraceInfoDTO traceInfoDTO, PublicationPregressoReqDTO requestBody){
