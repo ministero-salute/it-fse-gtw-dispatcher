@@ -45,6 +45,7 @@ public enum RestExecutionResultEnum {
 	MISSING_TOKEN("/msg/missing-token", "Token non fornito.", ErrorLogEnum.KO_GENERIC, EventStatusEnum.BLOCKING_ERROR),
 	INI_EXCEPTION("/msg/ini-error", "Ini error.", ErrorLogEnum.KO_GENERIC, EventStatusEnum.BLOCKING_ERROR),
 	EDS_EXCEPTION("/msg/eds-error", "Eds error.", ErrorLogEnum.KO_GENERIC, EventStatusEnum.BLOCKING_ERROR),
+	EDS_PUBLISHED("/msg/eds-published", "Documento già pubblicato su EDS.", ErrorLogEnum.KO_PUB, EventStatusEnum.BLOCKING_ERROR),
 	OLDER_DAY("/msg/max-day-limit-exceed", "Error: document exceeded the maximum period to be published.", ErrorLogEnum.KO_PUB, EventStatusEnum.BLOCKING_ERROR),
 	SIMULATION_EXCEPTION("/msg/simulation-error", "Simulation Error.", ErrorLogEnum.KO_GENERIC, EventStatusEnum.BLOCKING_ERROR),
 	SIGN_EXCEPTION("/msg/sign-error", "Sign error", ErrorLogEnum.KO_GENERIC, EventStatusEnum.BLOCKING_ERROR),

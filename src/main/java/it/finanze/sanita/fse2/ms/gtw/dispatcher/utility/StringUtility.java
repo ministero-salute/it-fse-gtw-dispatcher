@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.TimeZone;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.apache.commons.codec.binary.Hex;
@@ -40,6 +41,15 @@ import lombok.extern.slf4j.Slf4j;
 public final class StringUtility {
 
 	private static final String ERROR_MSG = "Errore in fase di calcolo sha";
+
+	/** Scheme and authority (userinfo, host and port) of a URL: {@code scheme://} and everything after it up to the path, query or a delimiter. */
+	private static final Pattern URL_SCHEME_AUTHORITY = Pattern
+			.compile("[a-zA-Z][a-zA-Z0-9+.\\-]*://[^/?#\\s\"'\\\\<>]+");
+
+	/** Cluster-internal hosts (*.svc, *.svc.cluster.local, optional port) or IPv4:port mentioned without a scheme. */
+	private static final Pattern BARE_INTERNAL_HOST = Pattern.compile(
+			"(?<![\\w.\\-])(?:[a-zA-Z0-9][a-zA-Z0-9\\-]*(?>\\.[a-zA-Z0-9\\-]+)*\\.svc(?:\\.cluster\\.local)?(?::\\d{1,5})?"
+					+ "|(?:\\d{1,3}\\.){3}\\d{1,3}:\\d{1,5})(?![\\w\\-])");
 
 	/**
 	 * Private constructor to avoid instantiation.
@@ -230,10 +240,28 @@ public final class StringUtility {
 		return out;
 	}
 
+	/**
+	 * Removes scheme, host and port from the URLs in the text, keeping path and the rest of the message
+	 * ({@code http://cluster.local:8080/v1/x} becomes {@code /v1/x}). Also removes cluster
+	 * hosts and {@code IPv4:port} pairs that appear without a scheme.
+	 *
+	 * @param text	Text that may contain URLs.
+	 * @return		The masked text, or the original value if null/empty.
+	 */
+	public static String maskUrlAuthority(final String text) {
+		if (isNullOrEmpty(text)) {
+			return text;
+		}
+		String masked = text;
+		if (masked.contains("://")) {
+			masked = URL_SCHEME_AUTHORITY.matcher(masked).replaceAll("");
+		}
+		return BARE_INTERNAL_HOST.matcher(masked).replaceAll("");
+	}
+
 	public static String sanitizeMessage(final String message) {
 		return message.replace("<script>", "").replace("</script>", "");
 	}
-
 	public static String sanitizeSourceId(final String organizationId) {
 		String sourceId = organizationId; 
 		if(sourceId.startsWith("0")) {

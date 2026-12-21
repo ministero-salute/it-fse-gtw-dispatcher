@@ -84,7 +84,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
-		return new ResponseEntity<>(out, headers, status);
+		return response(out, headers, status);
 	}
 
     @ExceptionHandler(value = {ValidationException.class})
@@ -111,7 +111,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
         errorResponseDTO.setSpanID(traceInfoDTO.getSpanID());
         errorResponseDTO.setTraceID(traceInfoDTO.getTraceID());
         errorResponseDTO.setStatus(status);
-        return new ResponseEntity<>(ex.getError(), headers, status);
+        return response(ex.getError(), headers, status);
     }
 
     @ExceptionHandler(value = {MetadataValidationException.class})
@@ -137,7 +137,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
         LogTraceInfoDTO traceInfoDTO = getLogTraceInfo();
         errorResponseDTO.setSpanID(traceInfoDTO.getSpanID());
         errorResponseDTO.setTraceID(traceInfoDTO.getTraceID());
-        return new ResponseEntity<>(ex.getError(), headers, status);
+        return response(ex.getError(), headers, status);
     }
 
 	/**
@@ -164,7 +164,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 
 		ErrorResponseDTO out = new ErrorResponseDTO(getLogTraceInfo(), "/msg/mocked-service", "Mock enabled, this exception won't stop continuing to process the request.", detailedMessage.toString(), HttpStatus.INTERNAL_SERVER_ERROR.value(), "/msg/mocked-service");
 
-		return new ResponseEntity<>(out, headers, HttpStatus.INTERNAL_SERVER_ERROR.value());
+		return response(out, headers, HttpStatus.INTERNAL_SERVER_ERROR.value());
 	}
 
 
@@ -186,7 +186,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
-		return new ResponseEntity<>(out, headers, status);
+		return response(out, headers, status);
 	}
 
 	/**
@@ -212,7 +212,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
-		return new ResponseEntity<>(out, headers, status);
+		return response(out, headers, status);
 	}
 
 
@@ -240,7 +240,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
-		return new ResponseEntity<>(out, headers, status);
+		return response(out, headers, status);
 	}
 	
 	@ExceptionHandler(value = {UnauthorizedException.class})
@@ -268,7 +268,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 	    HttpHeaders headers = new HttpHeaders();
 	    headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
-	    return new ResponseEntity<>(out, headers, status);
+	    return response(out, headers, status);
 	}
 
 
@@ -292,7 +292,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
-		return new ResponseEntity<>(out, headers, status);
+		return response(out, headers, status);
 	}
 
 	@ExceptionHandler(value = { BusinessException.class })
@@ -309,7 +309,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
-		return new ResponseEntity<>(out, headers, status);
+		return response(out, headers, status);
 	}
 	
 	@ExceptionHandler(value = {NotImplementedException.class})
@@ -321,7 +321,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 				ex.getMessage(), status, ErrorInstanceEnum.NO_INFO.getInstance());
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
-		return new ResponseEntity<>(out, headers, status);
+		return response(out, headers, status);
 	}
 
 	/**
@@ -350,7 +350,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
-		return new ResponseEntity<>(out, headers, status);
+		return response(out, headers, status);
 	}
 
 
@@ -371,7 +371,7 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
-		return new ResponseEntity<>(out, headers, status);
+		return response(out, headers, status);
 	}
 	
 	/**
@@ -391,6 +391,26 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
+		return response(out, headers, status);
+	}
+
+	/**
+	 * Management of a generic bad request: type and title come from the result carried by the exception.
+	 *
+	 * @param ex		exception
+	 * @param request	request
+	 * @return			400 Bad Request
+	 */
+	@ExceptionHandler(value = {BadRequestException.class})
+	protected ResponseEntity<ErrorResponseDTO> handleBadRequestException(final BadRequestException ex, final WebRequest request) {
+		log.error("" , ex);
+		Integer status = 400;
+
+		ErrorResponseDTO out = new ErrorResponseDTO(getLogTraceInfo(), ex.getResult().getType(), ex.getResult().getTitle(), ex.getMessage(), status, ErrorInstanceEnum.NO_INFO.getInstance());
+
+		HttpHeaders headers = new HttpHeaders();
+		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
+
 		return new ResponseEntity<>(out, headers, status);
 	}
 
@@ -404,9 +424,22 @@ public class ControllerExceptionHandler extends ResponseEntityExceptionHandler {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
 
-		return new ResponseEntity<>(out, headers, status);
+		return response(out, headers, status);
 	}
 	
+	/**
+	 * Builds the response removing scheme, host and port of internal URLs from title and detail,
+	 * so that no infrastructure information is exposed to the caller.
+	 */
+	private static <T> ResponseEntity<T> response(final T body, final HttpHeaders headers, final int status) {
+		if (body instanceof ErrorResponseDTO) {
+			final ErrorResponseDTO error = (ErrorResponseDTO) body;
+			error.setTitle(StringUtility.maskUrlAuthority(error.getTitle()));
+			error.setDetail(StringUtility.maskUrlAuthority(error.getDetail()));
+		}
+		return new ResponseEntity<>(body, headers, status);
+	}
+
 	protected LogTraceInfoDTO getLogTraceInfo() {
 		LogTraceInfoDTO out = new LogTraceInfoDTO(null, null);
 		SpanBuilder spanbuilder = tracer.spanBuilder(MS_NAME);

@@ -232,6 +232,30 @@ class PublicationWorkflowIsolationTest {
         verify(kafka, times(retry ? 1 : 0)).sendUpdateRequest(anyString(), any());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void metadataUpdateRetryCarriesApiVersion(boolean iti57) {
+        var merged = new GetMergedMetadatiDTO();
+        merged.setMarshallResponse("<metadata/>");
+        merged.setMockEds(true);
+        when(ini.metadata(any())).thenReturn(merged);
+        var response = new IniTraceResponseDTO();
+        response.setEsito(false);
+        when(ini.update(any(), eq(iti57))).thenReturn(response);
+        var update = new UpdateMetadataReqDTO();
+        update.setTipoDocumentoLivAlto("REF");
+        var result = iti57 ? controller.updateMetadataIti_57("1.2.3^document", update, request)
+                : controller.updateMetadata("1.2.3^document", update, request);
+        assertEquals(202, result.getStatusCode().value());
+        var retry = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(kafka).sendUpdateRequest(anyString(), retry.capture());
+        var message = assertInstanceOf(IniMetadataUpdateReqDTO.class, retry.getValue());
+        assertEquals(iti57, message.getCallUpdateV2());
+        assertEquals("<metadata/>", message.getMarshallData());
+        // The request sent to ini-client does not carry the retry-only flag
+        verify(ini).update(argThat(r -> r.getCallUpdateV2() == null), eq(iti57));
+    }
+
     @Test
     void metadataLookupFailureDoesNotUpdateIni() {
         var merged = new GetMergedMetadatiDTO();

@@ -64,6 +64,42 @@ class ExceptionHandlerIsolationTest extends ControllerExceptionHandler {
         assertSame(error, handleBusinessException(new BusinessException(error), null).getBody());
     }
 
+    private static final String INTERNAL = "http://service-a.example-ns.svc.cluster.local:8080/v1/document/x";
+
+    private void assertMasked(ResponseEntity<? extends ErrorResponseDTO> response) {
+        String detail = response.getBody().getDetail();
+        assertNotNull(detail);
+        assertFalse(detail.contains("svc.cluster.local"), detail);
+        assertFalse(detail.contains("service-a"), detail);
+        assertFalse(detail.contains("8080"), detail);
+        assertTrue(detail.contains("/v1/document/x"), detail);
+    }
+
+    @Test void masksInternalHostAndPortInEveryHandler() {
+        String msg = "404 Not Found on GET request for \"" + INTERNAL + "\"";
+        assertMasked(handleGenericException(new IllegalStateException(msg), null));
+        assertMasked(handleBusinessException(new BusinessException(msg), null));
+        assertMasked(handleConnectionRefusedException(new ConnectionRefusedException(INTERNAL, msg), null));
+        assertMasked(handleServerResponseException(new ServerResponseException("eds", "/update", "title",
+                HttpStatus.NOT_FOUND, 404, msg)));
+        assertMasked(handleBusinessException(new BusinessException(ErrorResponseDTO.builder().detail(msg).build()), null));
+        assertMasked(handleRecordNotFoundException(new NoRecordFoundException(ErrorResponseDTO.builder().detail(msg).build()), null));
+        assertMasked(handleGenericValidationException(new ValidationException(ErrorResponseDTO.builder()
+                .type(RestExecutionResultEnum.GENERIC_ERROR.getType()).detail(msg).build()), null));
+        assertMasked(handleMetadataValidationException(new MetadataValidationException(ErrorResponseDTO.builder()
+                .type(RestExecutionResultEnum.GENERIC_ERROR.getType()).detail(msg).build()), null));
+        assertMasked(handleValidationException(new ValidationErrorException(RestExecutionResultEnum.GENERIC_ERROR, msg, "wii", "/v"), null));
+        assertMasked(handleValidationException(new ValidationPublicationErrorException(RestExecutionResultEnum.GENERIC_ERROR, msg, "/p"), null));
+    }
+
+    @Test void statusAndTypeAreNotAlteredByMasking() {
+        var response = handleServerResponseException(new ServerResponseException("eds", "/update", "title",
+                HttpStatus.NOT_FOUND, 404, "GET " + INTERNAL));
+        assertEquals(404, response.getStatusCode().value());
+        assertEquals(RestExecutionResultEnum.INI_EXCEPTION.getType(), response.getBody().getType());
+        assertEquals("GET /v1/document/x", response.getBody().getDetail());
+    }
+
     @Test void translatesIniAndEdsFailuresAndMissingMultipartPart() {
         problem(handleIniException(new IniException("not found", "workflow"), null), 404);
         problem(handleEdsException(new EdsException("not found"), null), 404);

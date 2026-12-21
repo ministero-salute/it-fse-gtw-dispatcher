@@ -13,9 +13,12 @@ package it.finanze.sanita.fse2.ms.gtw.dispatcher.controller.impl;
 
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.config.Constants.App.MISSING_WORKFLOW_PLACEHOLDER;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum.BLOCKING_ERROR;
+import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum.NON_BLOCKING_ERROR;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum.SUCCESS;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum.EDS_DELETE;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum.INI_DELETE;
+import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum.INI_UPDATE;
+import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum.PUBLICATION;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum.RIFERIMENTI_INI;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.RestExecutionResultEnum.FHIR_MAPPING_ERROR;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.RestExecutionResultEnum.GENERIC_ERROR;
@@ -29,6 +32,9 @@ import static it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.CdaUtility.isVali
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.StringUtility.encodeSHA256;
 import static it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.StringUtility.isNullOrEmpty;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
@@ -36,6 +42,7 @@ import java.util.Objects;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
@@ -57,6 +64,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.AccreditamentoSimulationDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.GetDocumentMetadataDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.IndexerValueDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.JWTPayloadDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.PregressoDocumentReferenceDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.ResourceDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.ValidationCreationInputDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.ValidationDataDTO;
@@ -65,6 +73,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.IniReferenceRequestD
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreateReplaceMetadataDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreateReplaceWiiDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationCreationReqDTO;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationPregressoReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.PublicationUpdateReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.UpdateMetadataOscuramentoReqDTO;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.dto.request.UpdateMetadataReqDTO;
@@ -81,31 +90,38 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.DestinationTypeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.ErrorInstanceEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventStatusEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.InjectionModeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.OperationLogEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.ProcessorOperationEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.RestExecutionResultEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.ResultLogEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.SystemTypeEnum;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.TipoDocAltoLivEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.UpdateFlowTypeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.BusinessException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ConnectionRefusedException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.EdsException;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.BadRequestException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.IniException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.MockEnabledException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.NoRecordFoundException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.exceptions.ValidationException;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.logging.LoggerHelper;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.repository.entity.LogCollectorControlETY;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IAccreditamentoSimulationSRV;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IAffinityDomainValidationSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IConfigSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IErrorHandlerSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IFhirSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IIssuerSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IJwtSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IKafkaSRV;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.ILogCollectorSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.ISignSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.facade.ICdaFacadeSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.impl.IniEdsInvocationSRV;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.CdaUtility;
+import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.DateUtility;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.StringUtility;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.utility.ValidationUtility;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.validation.ad.strategy.ad264.enums.DocumentType264Enum;
@@ -172,6 +188,15 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 
 	@Autowired
 	private IIssuerSRV issuerSRV;
+
+	@Autowired 
+	private ILogCollectorSRV logCollectorSRV;
+
+	@Autowired 
+	private IAffinityDomainValidationSRV affinityDomainValidationSRV;
+
+	@Value("${issuer.sonde:}")
+	private String issuerSonde;
 
 	@Override
 	public ResponseEntity<PublicationResDTO> create(final PublicationCreationReqDTO requestBody, final MultipartFile file, final HttpServletRequest request) {
@@ -807,5 +832,268 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 		UpdateMetadataReqDTO req = new UpdateMetadataReqDTO();
 		req.setAttiCliniciRegoleAccesso(requestBody.getAttiCliniciRegoleAccesso());
 		return updateAbstract(idDoc, req, true, UpdateFlowTypeEnum.UPDATE_OSCURAMENTO,request);
+	}
+
+	@Override 
+	public ResponseEntity<PublicationResDTO> pregresso(PublicationPregressoReqDTO requestBody, MultipartFile file, HttpServletRequest request){
+
+		
+		final LogTraceInfoDTO traceInfoDTO = getLogTraceInfo();
+		final Date startDateOperation = new Date();
+		// Warning initiliazed in case of validation warning
+		String warning = "";
+		String wii = "";
+		String idDoc = "";
+		String issuer = "";
+		
+		log.info("[START] {}() with arguments {}={}, {}={}, {}={}","pregresso","traceId", traceInfoDTO.getTraceID(),"wif", requestBody.getWorkflowInstanceId(),"idDoc", requestBody.getIdentificativoDoc());
+		
+		try{
+			// Check JWT payload
+			final JWTPayloadDTO jwtPayloadToken = extractAndValidateJWT(request, EventTypeEnum.PUBLICATION);
+			// Extract the request body with the Affinity Domain fields as strings
+			PublicationPregressoReqDTO jsonObj = StringUtility.fromJSONJackson(request.getParameter("requestBody"), PublicationPregressoReqDTO.class);
+
+			// Validate document Id
+			if(!isValidMasterId(jsonObj.getIdentificativoDoc())) throw new ValidationException(createReqMasterIdError());
+			
+			idDoc = jsonObj.getIdentificativoDoc();
+			issuer = jwtPayloadToken.getIss();
+			
+
+			// Extracting cda from input file
+			final byte[] bytePDF = getAndValidateFile(file);
+			final String cda = extractCDA(bytePDF, jsonObj.getMode());
+			Document docT = Jsoup.parse(cda);
+
+			// Generate a new workflowInstanceId
+			wii = CdaUtility.getWorkflowInstanceId(docT);
+
+			// ITI-18 -> Check if the document is found on INI.
+			GetDocumentMetadataDTO docMetadata = iniClient.documentMetadata(new IniReferenceRequestDTO(idDoc, jwtPayloadToken), wii);
+			if (docMetadata == null || !isNullOrEmpty(docMetadata.getErrorMessage())) {
+				// Document not found on INI -> Comunica esito push/pull
+				String errMsg = docMetadata != null ? docMetadata.getErrorMessage() : "Documento non presente su ini";
+				kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, RIFERIMENTI_INI, BLOCKING_ERROR, errMsg, jsonObj, jwtPayloadToken, null);
+				throw new IniException(errMsg, wii);
+			}
+
+			// EDSpublished = TRUE -> document already published on EDS: blocking error 400
+			if ("TRUE".equalsIgnoreCase(docMetadata.getEdsPublished())) {
+				String errMsg = "Il metadato EDSpublished del documento è TRUE";
+				// kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, RIFERIMENTI_INI, BLOCKING_ERROR, errMsg, jsonObj, jwtPayloadToken, null);
+				throw new BadRequestException(RestExecutionResultEnum.EDS_PUBLISHED, errMsg);
+			}
+			// If found on INI -> Perform document validation
+			// Perform validation on the cda
+			warning = validate(cda, ActivityEnum.VALIDATION, wii, jwtPayloadToken.getIss());
+			// Status notification and build structured log
+			if (!issuer.equals(issuerSonde)) {
+				kafkaSRV.sendValidationStatus(traceInfoDTO.getTraceID(), wii, EventStatusEnum.SUCCESS, null, jwtPayloadToken);
+				String typeIdExtension = docT.select("typeId").get(0).attr("extension");
+							
+				logger.info(Constants.App.LOG_TYPE_CONTROL, wii, "Validation CDA completed for workflow instance Id " + wii, OperationLogEnum.VAL_CDA2, ResultLogEnum.OK, startDateOperation, CdaUtility.getDocumentType(docT),
+									jwtPayloadToken, typeIdExtension,idDoc);
+			}
+			//Check documents
+			PregressoDocumentReferenceDTO docRef = pregressoDocumentChecks(jwtPayloadToken, jsonObj, bytePDF, cda, extractCreationDate(docMetadata, idDoc));
+			// Retrieve validation result and call the fhirMappingEngine
+			ValidationCreationInputDTO validationInfo = new ValidationCreationInputDTO();
+			validationInfo.setValidationData(executePublicationPregresso(validationInfo, jwtPayloadToken, docRef, bytePDF, cda, wii));
+			// Send data to EDS
+			sendDataToEDS(validationInfo, jwtPayloadToken, idDoc, startDateOperation, traceInfoDTO, jsonObj);
+			// ITI-57 -> EDSpublished = TRUE on INI. Not blocking: the EDS request has already been sent,
+			// so a failure is returned as warning of a 200 response.
+			String edsPublishedWarning = updateEdsPublishedOnIni(idDoc, jwtPayloadToken, wii, traceInfoDTO, jsonObj);
+			if (!isNullOrEmpty(edsPublishedWarning)) {
+				warning = isNullOrEmpty(warning) ? edsPublishedWarning : warning + " | " + edsPublishedWarning;
+			}
+
+		}catch (final NoRecordFoundException exc){
+			throw new IniException(exc.getMessage(), wii);
+		}catch (final Exception exc) {
+			throw exc;
+		}
+		log.info("[EXIT] {}() with arguments {}={}, {}={}, {}={}","pregresso","traceId", traceInfoDTO.getTraceID(),"wif", wii, "idDoc", idDoc);
+		return new ResponseEntity<>(new PublicationResDTO(traceInfoDTO, warning, wii), HttpStatus.OK);
+	}
+
+	/**
+	 * Sets urn:ita:fse:2025:EDSpublished = TRUE on INI (ITI-57) after the EDS request of the pregresso.
+	 *
+	 * @return null if INI has been updated, otherwise the warning to return to the caller
+	 */
+	private String updateEdsPublishedOnIni(String idDoc, JWTPayloadDTO jwtPayloadToken, String wii, LogTraceInfoDTO traceInfoDTO,
+			PublicationPregressoReqDTO requestBody) {
+		IniTraceResponseDTO res = null;
+		try {
+			res = iniClient.updateEdsPublished(idDoc, jwtPayloadToken, wii, "TRUE");
+		} catch (Exception ex) {
+			log.error("Error while updating EDSpublished on INI for document {}", idDoc, ex);
+		}
+		String warning;
+		if (res != null && Boolean.TRUE.equals(res.getEsito())) {
+
+			kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, INI_UPDATE, SUCCESS, "Metadato EDSpublished aggiornato a TRUE su INI",
+					requestBody, jwtPayloadToken, null);
+			return null;
+			
+		} else {
+			String iniError = res != null && !isNullOrEmpty(res.getMessage()) ? res.getMessage() : "errore sconosciuto";
+			warning = "Aggiornamento del metadato EDSpublished su INI non riuscito: " + iniError;
+		}
+		kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, INI_UPDATE, NON_BLOCKING_ERROR, warning, requestBody, jwtPayloadToken, null);
+		return warning;
+	}
+
+	/**
+	 * Reads the document again from INI (ITI-18 LeafClass) and checks that urn:ita:fse:2025:EDSpublished is TRUE.
+	 *
+	 * @return null if confirmed, otherwise the warning to return to the caller
+	 */
+	private String verifyEdsPublishedOnIni(String idDoc, JWTPayloadDTO jwtPayloadToken, String wii) {
+		final String prefix = "Aggiornamento del metadato EDSpublished su INI non confermato: ";
+		try {
+			GetDocumentMetadataDTO check = iniClient.documentMetadata(new IniReferenceRequestDTO(idDoc, jwtPayloadToken), wii);
+			if (check == null) {
+				return prefix + "nessuna risposta dalla ITI-18 di verifica";
+			}
+			if (!isNullOrEmpty(check.getErrorMessage())) {
+				return prefix + check.getErrorMessage();
+			}
+			if (!"TRUE".equalsIgnoreCase(check.getEdsPublished())) {
+				return prefix + "su INI il metadato vale " + (check.getEdsPublished() == null ? "null (assente)" : check.getEdsPublished());
+			}
+			return null;
+		} catch (Exception ex) {
+			log.error("Error while verifying EDSpublished on INI for document {}", idDoc, ex);
+			return prefix + "errore nella ITI-18 di verifica";
+		}
+	}
+
+	private void sendDataToEDS(ValidationCreationInputDTO validationInfo, JWTPayloadDTO jwtPayloadToken, String idDoc, Date startDateOperation, LogTraceInfoDTO traceInfoDTO, PublicationPregressoReqDTO requestBody){
+
+		// Save on a mongo collection an Entity that is retrieved in eds-client
+		iniInvocationSRV.insertPregresso(validationInfo.getValidationData().getWorkflowInstanceId(), validationInfo.getFhirResource(), jwtPayloadToken);
+		// Notify publisher kafka consumer 
+		final IndexerValueDTO kafkaValue = new IndexerValueDTO();
+		kafkaValue.setWorkflowInstanceId(validationInfo.getValidationData().getWorkflowInstanceId());
+		kafkaValue.setIdDoc(idDoc);
+		kafkaValue.setEdsDPOperation(ProcessorOperationEnum.PUBLISH);
+		kafkaValue.setEdsPublished(!configSRV.isRemoveEds() && issuerSRV.isEdsEnabledForIssuer(jwtPayloadToken.getIss()));
+		kafkaSRV.notifyPublisher(idDoc, new Gson().toJson(kafkaValue), TipoDocAltoLivEnum.valueOf(requestBody.getTipoDocumentoLivAlto()), DestinationTypeEnum.PUBLISHER);
+
+		// Save status 
+		kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), validationInfo.getValidationData().getWorkflowInstanceId(), PUBLICATION, SUCCESS, "", requestBody, jwtPayloadToken, null);
+		// Structured to log generated after ending synchronous publication phase for the pregresso 
+		logger.info(Constants.App.LOG_TYPE_CONTROL,validationInfo.getValidationData().getWorkflowInstanceId(),String.format("Pregresso - Publication CDA completed for workflow instance id %s", validationInfo.getValidationData().getWorkflowInstanceId()), OperationLogEnum.PUB_CDA2, ResultLogEnum.OK, 
+				startDateOperation, getDocumentType(validationInfo.getDocument()), jwtPayloadToken,null,idDoc);
+
+	}
+
+	/**
+	 * Extracts the creationTime of the document registered on INI (ITI-18 response),
+	 * used as reference date to resolve the Affinity Domain strategy.
+	 */
+	private LocalDate extractCreationDate(GetDocumentMetadataDTO docMetadata, String idDoc) {
+		String creationTime = docMetadata.getMetadata() != null ? docMetadata.getMetadata().get("creationTime") : null;
+		try {
+			return affinityDomainUtility.parseCreationTime(creationTime);
+		} catch (IllegalArgumentException ex) {
+			log.error("Cannot extract creationTime from INI metadata for document {}: {}", idDoc, ex.getMessage());
+			final ErrorResponseDTO error = ErrorResponseDTO.builder()
+					.type(RestExecutionResultEnum.SYNTAX_ERROR.getType())
+					.title(RestExecutionResultEnum.SYNTAX_ERROR.getTitle())
+					.instance(ErrorInstanceEnum.AD_MISSING_REFERENCE_DATE.getInstance())
+					.detail(ex.getMessage()).build();
+			throw new ValidationException(error);
+		}
+	}
+
+	private PregressoDocumentReferenceDTO pregressoDocumentChecks(JWTPayloadDTO jwtPayloadToken, PublicationPregressoReqDTO jsonObj, byte[] bytePDF, String cda, LocalDate date){
+
+		// Check digital sign
+		if(!SystemTypeEnum.TS.equals(jwtSRV.getSystemByIssuer(jwtPayloadToken.getIss()))){
+				signSRV.checkPades(bytePDF,EventTypeEnum.PUBLICATION);
+			}
+
+		// Check patient and type
+		validateJWT(jwtPayloadToken, cda);
+
+		PregressoDocumentReferenceDTO docRef = affinityDomainValidationSRV.validateCreationPregressoMetadataRequest(jsonObj, date, jwtPayloadToken);
+		return docRef;
+
+	}
+
+	private ResourceDTO callFhirMappingEnginePregresso(String transformId, String engineId,
+			final JWTPayloadDTO jwtPayloadToken, PregressoDocumentReferenceDTO jsonObj, final byte[] bytePDF,
+			final String cda, final String documentSha256) {
+		String sha1 = StringUtility.encodeSHA1(bytePDF);
+		
+		ResourceDTO fhirResourcesDTO = null;
+		try {
+			if(isNullOrEmpty(transformId) && isNullOrEmpty(engineId)){
+				// Call without engine and transform ids
+				SystemTypeEnum system = jwtSRV.getSystemByIssuer(jwtPayloadToken.getIss());
+				fhirResourcesDTO = documentReferenceSRV.createFhirResourcesPregresso(cda,jwtPayloadToken.getSubject_role(), jsonObj, bytePDF.length, documentSha256,
+					jwtPayloadToken.getSubject_organization_id(),jwtPayloadToken.getLocality(),sha1, system);
+
+			} else {
+				fhirResourcesDTO = documentReferenceSRV.createFhirResourcesPregresso(cda,jwtPayloadToken.getSubject_role(), jsonObj, bytePDF.length, documentSha256,transformId, engineId,
+					jwtPayloadToken.getSubject_organization_id(),jwtPayloadToken.getLocality(),sha1);
+			}
+
+			if(!StringUtility.isNullOrEmpty(fhirResourcesDTO.getErrorMessage())){
+					final ErrorResponseDTO error = ErrorResponseDTO.builder()
+							.type(FHIR_MAPPING_ERROR.getType())
+							.title(FHIR_MAPPING_ERROR.getTitle())
+							.instance(ErrorInstanceEnum.FHIR_RESOURCE_ERROR.getInstance())
+							.detail(fhirResourcesDTO.getErrorMessage()).build();
+
+					throw new ValidationException(error);
+				
+			}			
+ 		} catch(Exception ex) {
+ 			final ErrorResponseDTO error = ErrorResponseDTO.builder()
+					.type(GENERIC_ERROR.getType())
+					.title(GENERIC_ERROR.getTitle())
+					.instance(ErrorInstanceEnum.INVALID_DATE_FORMAT.getInstance())
+					.detail(ex.getMessage()).build();
+
+			throw new ValidationException(error);
+
+ 		}
+
+		return fhirResourcesDTO;
+	}
+
+	private ValidationDataDTO executePublicationPregresso(final ValidationCreationInputDTO validation,
+			final JWTPayloadDTO jwtPayloadToken, PregressoDocumentReferenceDTO jsonObj, final byte[] bytePDF,
+			final String cda, String workflowInstanceId) {
+		ValidationDataDTO validationInfo;
+		validationInfo = getValidationInfo(cda, workflowInstanceId);
+		validation.setValidationData(validationInfo);  
+
+		if(!benchmarkCFG.isBenchmarkEnable()){
+			cdaSRV.consumeHash(validationInfo.getHash()); 
+		} else {
+			if(!cda.startsWith("<!--CDA_BENCHMARK_TEST-->")){
+				cdaSRV.consumeHash(validationInfo.getHash()); 
+			} else {
+				String hash = StringUtility.encodeSHA256B64(validationInfo.getWorkflowInstanceId());
+				cdaSRV.consumeHashBenchmark(hash); 
+			} 
+		}
+  
+		ValidationUtility.checkDayAfterValidation(validationInfo.getInsertionDate(), validationCFG.getDaysAllowToPublishAfterValidation());
+		
+		final String documentSha256 = encodeSHA256(bytePDF);
+		validation.setDocumentSha(documentSha256);
+
+		validateDocumentHash(documentSha256, jwtPayloadToken);
+
+		ResourceDTO fhirMappingResult = callFhirMappingEnginePregresso(validationInfo.getTransformID(), validationInfo.getEngineID(), jwtPayloadToken, jsonObj, bytePDF, cda,documentSha256);
+		validation.setFhirResource(fhirMappingResult);
+		return validationInfo;
 	}
 }
