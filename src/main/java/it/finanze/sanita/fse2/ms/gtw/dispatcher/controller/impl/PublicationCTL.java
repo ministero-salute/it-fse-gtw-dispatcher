@@ -933,16 +933,12 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 		}
 		String warning;
 		if (res != null && Boolean.TRUE.equals(res.getEsito())) {
-
-			kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, INI_UPDATE, SUCCESS, "Metadato EDSpublished aggiornato a TRUE su INI",
-					requestBody, jwtPayloadToken, null);
 			return null;
-			
 		} else {
 			String iniError = res != null && !isNullOrEmpty(res.getMessage()) ? res.getMessage() : "errore sconosciuto";
 			warning = "Aggiornamento del metadato EDSpublished su INI non riuscito: " + iniError;
 		}
-		kafkaSRV.sendPregressoStatus(traceInfoDTO.getTraceID(), wii, INI_UPDATE, NON_BLOCKING_ERROR, warning, requestBody, jwtPayloadToken, null);
+
 		return warning;
 	}
 
