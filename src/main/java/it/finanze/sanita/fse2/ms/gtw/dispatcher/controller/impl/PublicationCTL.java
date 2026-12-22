@@ -942,31 +942,6 @@ public class PublicationCTL extends AbstractCTL implements IPublicationCTL {
 		return warning;
 	}
 
-	/**
-	 * Reads the document again from INI (ITI-18 LeafClass) and checks that urn:ita:fse:2025:EDSpublished is TRUE.
-	 *
-	 * @return null if confirmed, otherwise the warning to return to the caller
-	 */
-	private String verifyEdsPublishedOnIni(String idDoc, JWTPayloadDTO jwtPayloadToken, String wii) {
-		final String prefix = "Aggiornamento del metadato EDSpublished su INI non confermato: ";
-		try {
-			GetDocumentMetadataDTO check = iniClient.documentMetadata(new IniReferenceRequestDTO(idDoc, jwtPayloadToken), wii);
-			if (check == null) {
-				return prefix + "nessuna risposta dalla ITI-18 di verifica";
-			}
-			if (!isNullOrEmpty(check.getErrorMessage())) {
-				return prefix + check.getErrorMessage();
-			}
-			if (!"TRUE".equalsIgnoreCase(check.getEdsPublished())) {
-				return prefix + "su INI il metadato vale " + (check.getEdsPublished() == null ? "null (assente)" : check.getEdsPublished());
-			}
-			return null;
-		} catch (Exception ex) {
-			log.error("Error while verifying EDSpublished on INI for document {}", idDoc, ex);
-			return prefix + "errore nella ITI-18 di verifica";
-		}
-	}
-
 	private void sendDataToEDS(ValidationCreationInputDTO validationInfo, JWTPayloadDTO jwtPayloadToken, String idDoc, Date startDateOperation, LogTraceInfoDTO traceInfoDTO, PublicationPregressoReqDTO requestBody){
 
 		// Save on a mongo collection an Entity that is retrieved in eds-client

@@ -100,6 +100,16 @@ class ExceptionHandlerIsolationTest extends ControllerExceptionHandler {
         assertEquals("GET /v1/document/x", response.getBody().getDetail());
     }
 
+    @Test void translatesBadRequestWithTypeAndTitleOfTheResult() {
+        var response = handleBadRequestException(new BadRequestException(RestExecutionResultEnum.EDS_PUBLISHED,
+                "Il metadato EDSpublished del documento è TRUE"), null);
+        problem(response, 400);
+        assertEquals("/msg/eds-published", response.getBody().getType());
+        assertEquals(RestExecutionResultEnum.EDS_PUBLISHED.getTitle(), response.getBody().getTitle());
+        assertEquals("Il metadato EDSpublished del documento è TRUE", response.getBody().getDetail());
+        assertEquals(400, response.getBody().getStatus());
+    }
+
     @Test void translatesIniAndEdsFailuresAndMissingMultipartPart() {
         problem(handleIniException(new IniException("not found", "workflow"), null), 404);
         problem(handleEdsException(new EdsException("not found"), null), 404);

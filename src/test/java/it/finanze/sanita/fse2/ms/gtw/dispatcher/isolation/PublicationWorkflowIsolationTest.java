@@ -152,6 +152,39 @@ class PublicationWorkflowIsolationTest {
         verify(kafka).notifyChannel(eq(metadata.getIdentificativoDoc()), contains("PUBLISH"), eq(TipoDocAltoLivEnum.REF), eq(DestinationTypeEnum.INDEXER));
     }
 
+    private void pregressoRequest() {
+        var body = new PublicationPregressoReqDTO();
+        body.setIdentificativoDoc("1.2.3^document");
+        body.setMode(InjectionModeEnum.ATTACHMENT);
+        request.setParameter("requestBody", StringUtility.toJSONJackson(body));
+    }
+
+    /** Pregresso: a document already published on EDS is rejected with 400 before any validation. */
+    @Test
+    void pregressoRejectsDocumentAlreadyPublishedOnEds() {
+        pregressoRequest();
+        when(ini.documentMetadata(any(), any())).thenReturn(documentMetadata());
+        var error = assertThrows(BadRequestException.class,
+                () -> controller.pregresso(new PublicationPregressoReqDTO(), file(), request));
+        assertEquals(RestExecutionResultEnum.EDS_PUBLISHED, error.getResult());
+        verify(validator, never()).validate(any(), any(), any(), anyBoolean());
+        verify(ini, never()).updateEdsPublished(any(), any(), any(), any());
+    }
+
+    /** Pregresso: a document missing on INI stops the flow with the INI error. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void pregressoStopsWhenDocumentIsMissingOnIni(boolean nullResponse) {
+        pregressoRequest();
+        var missing = new GetDocumentMetadataDTO();
+        missing.setErrorMessage("not found");
+        when(ini.documentMetadata(any(), any())).thenReturn(nullResponse ? null : missing);
+        assertThrows(IniException.class, () -> controller.pregresso(new PublicationPregressoReqDTO(), file(), request));
+        verify(kafka).sendPregressoStatus(any(), any(), eq(EventTypeEnum.RIFERIMENTI_INI), eq(EventStatusEnum.BLOCKING_ERROR),
+                eq(nullResponse ? "Documento non presente su ini" : "not found"), any(), any(), isNull());
+        verify(ini, never()).updateEdsPublished(any(), any(), any(), any());
+    }
+
     @Test
     void replacesUsingIniUuidAndIndexerOperation() {
         when(ini.documentMetadata(any(), any())).thenReturn(documentMetadata());
