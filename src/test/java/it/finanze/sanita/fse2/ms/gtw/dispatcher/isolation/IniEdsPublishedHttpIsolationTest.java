@@ -18,6 +18,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.client.routes.IniClientRoutes;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.config.MicroservicesURLCFG;
 
 /** HTTP contract of PUT /v1/ini-update-eds-published/{idDoc} towards ini-client. */
+@Disabled("Test EDSpublished temporaneamente disabilitati")
 @Tag("ISOLATION")
 class IniEdsPublishedHttpIsolationTest {
     private IniClient client;

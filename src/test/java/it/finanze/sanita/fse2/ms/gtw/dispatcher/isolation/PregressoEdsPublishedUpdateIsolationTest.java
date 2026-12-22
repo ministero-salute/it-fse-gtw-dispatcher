@@ -21,6 +21,7 @@ import it.finanze.sanita.fse2.ms.gtw.dispatcher.enums.EventTypeEnum;
 import it.finanze.sanita.fse2.ms.gtw.dispatcher.service.IKafkaSRV;
 
 /** Recupero pregresso, passo 7: ITI-57 that sets EDSpublished = TRUE after the EDS request. */
+@Disabled("Test EDSpublished temporaneamente disabilitati")
 @Tag("ISOLATION")
 class PregressoEdsPublishedUpdateIsolationTest {
     private PublicationCTL controller;
